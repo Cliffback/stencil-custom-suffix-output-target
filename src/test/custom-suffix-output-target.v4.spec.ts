@@ -2,25 +2,13 @@ import path from 'node:path';
 import { findRuntimeExport } from '../custom-suffix-output-target.ts';
 import { CustomSuffixHelper } from '../custom-suffix-utils.ts';
 import type { ConfigLike } from '../stencil-types.ts';
+import { v4TestData as v4Index } from './custom-suffix-output-target.data.ts';
 import {
   mockSetup,
   TestComponentSetup,
 } from './custom-suffix-output-target.spec-utils.ts';
 
 const SUFFIX_IMPORT = 'import "./custom-suffix.js";';
-
-// Captured from Stencil 4.45 dist-custom-elements with
-// `export { setTagTransformer } from '@stencil/core';` in src/index.ts.
-const v4Index = {
-  externalRuntime:
-    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions,setTagTransformer,transformTag}from"@stencil/core/internal/client";',
-  singleExportChunk:
-    'export{g as getAssetPath,r as render,s as setAssetPath,a as setNonce,b as setPlatformOptions,c as setTagTransformer,t as transformTag}from"./p-BuGLDOrk.js";export{PChild,defineCustomElement as defineCustomElementPChild}from"./p-child.js";',
-  inline:
-    'var B=void 0;function J(e){B=e}function G(e){return B?B(e):e}export{J as setTagTransformer,G as transformTag};',
-  missing:
-    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions}from"@stencil/core/internal/client";',
-};
 
 describe('findRuntimeExport - Stencil v4', () => {
   it('resolves a re-export from the external runtime', () => {

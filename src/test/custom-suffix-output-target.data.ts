@@ -130,3 +130,19 @@ export const chunkedStandaloneTestData = {
   component: `export{M as MyComponent,d as defineCustomElement}from"./p-a1b2c3.js";`,
   dependency: `export{d as defineCustomElement}from"./p-d4e5f6.js";`,
 };
+
+// Captured from Stencil 4.45 dist-custom-elements with
+// `export { setTagTransformer } from '@stencil/core';` in src/index.ts.
+export const v4TestData = {
+  externalRuntime:
+    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions,setTagTransformer,transformTag}from"@stencil/core/internal/client";',
+  singleExportChunk:
+    'export{g as getAssetPath,r as render,s as setAssetPath,a as setNonce,b as setPlatformOptions,c as setTagTransformer,t as transformTag}from"./p-BuGLDOrk.js";export{PChild,defineCustomElement as defineCustomElementPChild}from"./p-child.js";',
+  inline:
+    'var B=void 0;function J(e){B=e}function G(e){return B?B(e):e}export{J as setTagTransformer,G as transformTag};',
+  // Component entry; shared code lives in a chunk or the external runtime.
+  component:
+    'import{t as transformTag,p as proxyCustomElement,h}from"./p-BuGLDOrk.js";const PParent=proxyCustomElement(class extends HTMLElement{render(){return h("my-button")}},[1,"my-component"]);export{PParent as MyComponent};',
+  missing:
+    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions}from"@stencil/core/internal/client";',
+};
