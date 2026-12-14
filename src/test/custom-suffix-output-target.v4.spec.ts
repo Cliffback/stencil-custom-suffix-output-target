@@ -86,11 +86,19 @@ describe('customSuffixOutputTarget - Stencil v4', () => {
     );
   });
 
-  it('throws with a src/index.ts hint when not exported', async () => {
+  it('reports an error with a src/index.ts hint when not exported', async () => {
     useIndex(v4Index.missing);
-    await expect(setup.runGenerator()).rejects.toThrow(
-      "add `export { setTagTransformer } from '@stencil/core';` to src/index.ts",
-    );
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        messageText: expect.stringContaining(
+          "add `export { setTagTransformer } from '@stencil/core';` to src/index.ts",
+        ),
+      }),
+    ]);
+    expect(setup.fileSystem[setup.suffixModulePath]).toBeUndefined();
   });
 
   it('warns with the v4 flag name when disabled', async () => {

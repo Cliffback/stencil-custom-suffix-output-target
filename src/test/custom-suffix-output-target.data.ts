@@ -1,15 +1,22 @@
+// Captured from Stencil 5.0.0-rc.23 standalone output.
 export const standaloneTestData = {
-  index: `import { c as setAssetPath, d as setRegistry, f as setTagTransformer } from "./runtime.js";
+  index:
+    'export{a as setNonce,o as setPlatformOptions,s as setRegistry,c as setTagTransformer,l as transformTag}from"./runtime.js";',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: captured minified output
+  component:
+    'import{i as e,l as t,n,r,t as i}from"./runtime.js";import{n as a}from"./p-child2.js";const o=e(class extends i{constructor(e){super(),e!==!1&&this.__registerHost(),this.__attachShadow()}render(){return r(`p-child`,{key:`0`})}static get style(){return`${t(`p-child`)}{color:red}`}},[1,`p-parent`]);',
+  loader:
+    'import{a as e,c as t,l as n,n as r,o as i,s as a}from"./runtime.js";let f=!1;function p(){f||(f=!0,r(n))}function m(){f=!1}p();export{e as setNonce,i as setPlatformOptions,a as setRegistry,t as setTagTransformer,p as start,m as stop,n as transformTag};',
+};
+
+// Synthetic (not captured from Stencil): runtime imported into index.js and
+// re-exported locally. Still valid ESM that findRuntimeExport must resolve.
+export const syntheticImportExportIndex = {
+  readable: `import { c as setAssetPath, d as setRegistry, f as setTagTransformer } from "./runtime.js";
 import { MyComponent, defineCustomElement } from "./my-component.js";
 export { MyComponent, defineCustomElement as defineCustomElementMyComponent, setAssetPath, setRegistry, setTagTransformer };
 `,
-  minifiedIndex: `import{c as e,d as t,f as n}from"./runtime.js";import{MyComponent as r}from"./my-component.js";export{r as MyComponent,e as setAssetPath,t as setRegistry,n as setTagTransformer};`,
-  component: `import { o as h, p as transformTag, s as proxyCustomElement } from "./runtime.js";
-const myComponentCss = () => \`\${transformTag("my-button")}{color:red}\`;
-export const MyComponent = proxyCustomElement(class extends HTMLElement {
-    render() { return h("my-button"); }
-}, [1, "my-component"]);
-`,
+  minified: `import{c as e,d as t,f as n}from"./runtime.js";import{MyComponent as r}from"./my-component.js";export{r as MyComponent,e as setAssetPath,t as setRegistry,n as setTagTransformer};`,
 };
 
 export const typesTestData = {
@@ -126,7 +133,8 @@ declare module "@stencil/core" {
 };
 
 export const chunkedStandaloneTestData = {
-  index: `import{a as e,c as t}from"./p-runtime.js";import{MyComponent as r}from"./my-component.js";export{r as MyComponent,e as setNonce,t as setTagTransformer};`,
+  index:
+    'export{a as setNonce,c as setTagTransformer,l as transformTag}from"./p-runtime.js";',
   component: `export{M as MyComponent,d as defineCustomElement}from"./p-a1b2c3.js";`,
   dependency: `export{d as defineCustomElement}from"./p-d4e5f6.js";`,
 };

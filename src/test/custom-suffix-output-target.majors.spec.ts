@@ -3,6 +3,7 @@ import { findRuntimeExport } from '../custom-suffix-output-target.ts';
 import type { ConfigLike } from '../stencil-types.ts';
 import {
   standaloneTestData,
+  syntheticImportExportIndex,
   v4TestData,
 } from './custom-suffix-output-target.data.ts';
 import {
@@ -37,7 +38,7 @@ const majors: Major[] = [
     flag: 'compat',
     index: standaloneTestData.index,
     component: standaloneTestData.component,
-    runtimeImport: 'import { f as setTagTransformer } from "./runtime.js";',
+    runtimeImport: 'import { c as setTagTransformer } from "./runtime.js";',
   },
 ];
 
@@ -185,7 +186,10 @@ describe('findRuntimeExport - inline detection', () => {
 
   it('prefers the import when the local is imported', () => {
     expect(
-      findRuntimeExport(standaloneTestData.index, 'setTagTransformer'),
+      findRuntimeExport(
+        syntheticImportExportIndex.readable,
+        'setTagTransformer',
+      ),
     ).not.toHaveProperty('inline');
   });
 });
