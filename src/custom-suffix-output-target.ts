@@ -13,6 +13,7 @@ import type {
 
 const SET_TAG_TRANSFORMER = 'setTagTransformer';
 const INDEX_FILE = 'index.js';
+const LOADER_FILE = 'loader.js';
 
 const HEADER = 'custom-suffix-output-target';
 
@@ -33,8 +34,16 @@ export function stencilMajor(config: ConfigLike): 4 | 5 {
 }
 
 function warn(buildCtx: BuildCtxLike, messageText: string): void {
+  report(buildCtx, 'warn', messageText);
+}
+
+function report(
+  buildCtx: BuildCtxLike,
+  level: 'warn' | 'error',
+  messageText: string,
+): void {
   buildCtx.diagnostics.push({
-    level: 'warn',
+    level,
     type: 'build',
     header: HEADER,
     messageText,
@@ -71,7 +80,13 @@ const targetObject: CustomOutputTarget = {
     const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
 
     for (const outputDir of outputDirs) {
-      await writeSuffixModule(compilerCtx.fs, outputDir, configPath, tagNames);
+      await writeSuffixModule(
+        compilerCtx.fs,
+        buildCtx,
+        outputDir,
+        configPath,
+        tagNames,
+      );
     }
 
     await transformComponentTypes(compilerCtx.fs, typesPath, tagNames);
@@ -88,18 +103,26 @@ const targetObject: CustomOutputTarget = {
  */
 async function writeSuffixModule(
   fs: CompilerFs,
+  buildCtx: BuildCtxLike,
   outputDir: string,
   configPath: string,
   tagNames: string[],
 ): Promise<void> {
-  const indexContent = await readOptional(fs, path.join(outputDir, INDEX_FILE));
-  if (indexContent === undefined) return;
+  const indexPath = path.join(outputDir, INDEX_FILE);
+  const indexContent = await readOptional(fs, indexPath);
+  if (indexContent === undefined) {
+    warn(buildCtx, `${indexPath} was not found, so it is not suffixed.`);
+    return;
+  }
 
   const runtimeImport = findRuntimeExport(indexContent, SET_TAG_TRANSFORMER);
   if (runtimeImport === undefined) {
-    throw new Error(
-      `${HEADER}: \`${SET_TAG_TRANSFORMER}\` is not exported from ${path.join(outputDir, INDEX_FILE)}. On Stencil v4 add \`export { ${SET_TAG_TRANSFORMER} } from '@stencil/core';\` to src/index.ts.`,
+    report(
+      buildCtx,
+      'error',
+      `\`${SET_TAG_TRANSFORMER}\` is not exported from ${indexPath}. On Stencil v4 add \`export { ${SET_TAG_TRANSFORMER} } from '@stencil/core';\` to src/index.ts.`,
     );
+    return;
   }
 
   const suffixModule = createSuffixModule(
@@ -115,9 +138,12 @@ async function writeSuffixModule(
 
   // When the runtime is declared inline in index.js, the suffix module
   // imports from index.js, so prepending it there would create a cycle.
+  // The v5 standalone `loader.js` starts itself and transforms every tag,
+  // so it must import the suffix module first.
   const entryFiles = [
     ...(runtimeImport.inline ? [] : [INDEX_FILE]),
-    ...tagNames.flatMap((tag) => [`${tag}.js`, `${tag}2.js`]),
+    LOADER_FILE,
+    ...tagNames.map((tag) => `${tag}.js`),
   ];
   for (const entryFile of entryFiles) {
     await prependSuffixImport(fs, path.join(outputDir, entryFile));
@@ -163,7 +189,10 @@ async function prependSuffixImport(
   if (content === undefined) return;
 
   const suffixImport = `import "./${suffixModuleFileName}";`;
-  if (content.startsWith(suffixImport)) return;
+  // A banner or "use strict" may precede an earlier import.
+  if (content.split('\n').some((line) => line.trim() === suffixImport)) {
+    return;
+  }
 
   await fs.writeFile(filePath, `${suffixImport}\n${content}`);
 }
