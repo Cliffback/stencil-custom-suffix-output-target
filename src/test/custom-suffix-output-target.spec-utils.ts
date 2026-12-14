@@ -104,13 +104,13 @@ export const mockSetup = (setup: TestComponentSetup) => {
     outputTargets: [{ type: 'standalone', dir: setup.outputPath }],
   } as ValidatedConfig;
 
-  setup.fileSystem = {};
+  // Seeded rather than a readFile fallback so tests can delete it.
+  setup.fileSystem = { [setup.indexPath]: standaloneTestData.index };
   setup.compiler = {
     fs: {
       readFile: jest.fn(async (filePath: string) => {
         if (filePath in setup.fileSystem) return setup.fileSystem[filePath];
         if (filePath === setup.typesPath) return typesTestData.input;
-        if (filePath === setup.indexPath) return standaloneTestData.index;
         if (filePath === setup.fullPath) return standaloneTestData.component;
         throw new Error(`ENOENT: ${filePath}`);
       }),

@@ -4,6 +4,7 @@ import type { ConfigLike } from '../stencil-types.ts';
 import {
   standaloneTestData,
   syntheticImportExportIndex,
+  typesTestData,
   v4TestData,
 } from './custom-suffix-output-target.data.ts';
 import {
@@ -18,6 +19,7 @@ interface Major {
   target: 'dist-custom-elements' | 'standalone';
   flag: 'extras' | 'compat';
   index: string;
+  missingIndex: string;
   component: string;
   runtimeImport: string;
 }
@@ -28,6 +30,7 @@ const majors: Major[] = [
     target: 'dist-custom-elements',
     flag: 'extras',
     index: v4TestData.externalRuntime,
+    missingIndex: v4TestData.missing,
     component: v4TestData.component,
     runtimeImport:
       'import { setTagTransformer } from "@stencil/core/internal/client";',
@@ -37,6 +40,8 @@ const majors: Major[] = [
     target: 'standalone',
     flag: 'compat',
     index: standaloneTestData.index,
+    missingIndex:
+      'export{a as setNonce,o as setPlatformOptions,s as setRegistry,l as transformTag}from"./runtime.js";',
     component: standaloneTestData.component,
     runtimeImport: 'import { c as setTagTransformer } from "./runtime.js";',
   },
@@ -92,6 +97,53 @@ describe.each(majors)('customSuffixOutputTarget - Stencil $name', (major) => {
     await setup.runGenerator();
 
     expect(setup.fileSystem['/mock/dist/custom-suffix.json']).toBe('""');
+  });
+
+  // typesTestData covers my-component-one/two, so build those tags.
+  const useTypesTags = () => {
+    setup.build.components = [
+      { tagName: 'my-component-one' },
+      { tagName: 'my-component-two' },
+    ];
+  };
+
+  const expectSharedOutput = () => {
+    expect(setup.fileSystem['/mock/dist/custom-suffix.json']).toBe('""');
+    expect(setup.fileSystem[setup.typesPath]).toBe(
+      typesTestData.expectedOutput,
+    );
+  };
+
+  it(`${major.name}: reports an error and skips the dir when setTagTransformer is not exported`, async () => {
+    useTypesTags();
+    setup.fileSystem[setup.indexPath] = major.missingIndex;
+
+    await expect(setup.runGenerator()).resolves.not.toThrow();
+
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        messageText: expect.stringContaining('setTagTransformer'),
+      }),
+    ]);
+    expect(setup.fileSystem[setup.suffixModulePath]).toBeUndefined();
+    expectSharedOutput();
+  });
+
+  it(`${major.name}: warns and skips the dir when index.js is missing`, async () => {
+    useTypesTags();
+    delete setup.fileSystem[setup.indexPath];
+
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        messageText: expect.stringContaining(setup.indexPath),
+      }),
+    ]);
+    expect(setup.fileSystem[setup.suffixModulePath]).toBeUndefined();
+    expectSharedOutput();
   });
 
   it(`${major.name}: warns with ${major.flag}.additionalTagTransformers when disabled`, async () => {
