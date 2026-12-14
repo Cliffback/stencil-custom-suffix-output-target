@@ -79,7 +79,7 @@ Stencil already routes every tag name through its runtime `transformTag()` when 
 During build, the output target:
 
 - Writes a `custom-suffix.js` module to every `standalone` (v5) or `dist-custom-elements` (v4) output directory. It reads the suffix from `custom-suffix.json` and calls Stencil's `setTagTransformer()`, appending the suffix to the library's own tag names only. It also exports `customSuffix` and `transformCustomTag` (typed in `custom-suffix.d.ts`), so framework wrappers with their own tag transformer (e.g. `@stencil/react-output-target`'s `setTagTransformer`) can reuse the same logic.
-- Imports that module from `index.js` and every component file (`<tag>.js`, and `<tag>2.js` when present), so the transformer is set before any component is defined or rendered.
+- Imports that module from `index.js`, `loader.js` (Stencil v5 standalone, when present) and every component file (`<tag>.js`), so the transformer is set before any component is defined or rendered.
 - Adds `` [key: `my-tag--${string}`] `` index signatures to `components.d.ts`, so suffixed tags are typed.
 - Writes an empty `custom-suffix.json` next to the output, which `set-custom-suffix` overwrites in the consuming app.
 
@@ -289,6 +289,7 @@ After configuring the suffix (and running the angular patch if applicable), you 
 - Requires consumer apps to manage and update `custom-suffix.json`.  
 - Multiple apps must use **different suffixes** to avoid conflicts.
 - Multiple versions of the same library in one app is not supported.
+- On Stencil v4 with `externalRuntime: true`, libraries using this target that share one `@stencil/core/internal/client` instance (same app bundle, or microfrontends sharing `@stencil/core` via Module Federation/import maps) share one tag transformer: the last-loaded library's transformer wins. Separately bundled microfrontends, Stencil v5, and `externalRuntime: false` are unaffected.
 - Requres manual updating of all places where tag names from the component library are used in the consuming app (e.g. in Angular templates, or `querySelector` calls).
 
 ---
