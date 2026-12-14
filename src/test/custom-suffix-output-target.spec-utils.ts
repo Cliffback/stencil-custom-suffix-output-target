@@ -1,16 +1,13 @@
 import path from 'node:path';
-import type { OutputTargetCustom } from '@stencil/core/compiler';
 import { target } from '../custom-suffix-output-target';
+import type { ConfigLike, CustomOutputTarget } from '../stencil-types.ts';
 import {
   standaloneTestData,
   typesTestData,
 } from './custom-suffix-output-target.data.ts';
 
-type GeneratorParameters = Parameters<
-  NonNullable<OutputTargetCustom['generator']>
->;
-type ValidatedConfig = GeneratorParameters[0];
-type JsonDocs = GeneratorParameters[3];
+type ValidatedConfig = ConfigLike;
+type JsonDocs = unknown;
 
 interface TestComponent {
   tagName: string;
@@ -30,14 +27,13 @@ interface TestBuildContext {
 }
 
 function invokeGenerator(
-  generator: NonNullable<OutputTargetCustom['generator']>,
+  generator: CustomOutputTarget['generator'],
   config: ValidatedConfig,
   compiler: TestCompilerContext,
   build: TestBuildContext,
   docs: JsonDocs,
 ) {
-  // The fixture provides only the compiler fields used by this output target.
-  // @ts-expect-error Deliberately narrowed v5 test double.
+  // @ts-expect-error The mock readFile may resolve undefined.
   return generator(config, compiler, build, docs);
 }
 

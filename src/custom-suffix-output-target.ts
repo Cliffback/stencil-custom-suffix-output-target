@@ -1,32 +1,67 @@
 import path from 'node:path';
-import type { OutputTarget, OutputTargetCustom } from '@stencil/core/compiler';
 import ts from 'typescript';
 import {
   CustomSuffixHelper,
   suffixModuleFileName,
 } from './custom-suffix-utils.ts';
-
-type CompilerFs = {
-  readFile: (filePath: string) => Promise<string>;
-  writeFile: (filePath: string, content: string) => Promise<unknown>;
-};
+import type {
+  BuildCtxLike,
+  CompilerFsLike as CompilerFs,
+  ConfigLike,
+  CustomOutputTarget,
+} from './stencil-types.ts';
 
 const SET_TAG_TRANSFORMER = 'setTagTransformer';
 const INDEX_FILE = 'index.js';
 
-const targetObject = {
+const HEADER = 'custom-suffix-output-target';
+
+/** Whether Stencil keeps the tag transformer (v5 `compat`, v4 `extras`). */
+export function isTagTransformEnabled(config: ConfigLike): boolean {
+  return Boolean(
+    config.compat?.additionalTagTransformers ??
+      config.extras?.additionalTagTransformers,
+  );
+}
+
+/** v5 emits `standalone`, v4 emits `dist-custom-elements`. */
+export function stencilMajor(config: ConfigLike): 4 | 5 {
+  const types = (config.outputTargets ?? []).map((t) => String(t.type));
+  if (types.includes('standalone')) return 5;
+  if (types.includes('dist-custom-elements')) return 4;
+  return config.compat !== undefined ? 5 : 4;
+}
+
+function warn(buildCtx: BuildCtxLike, messageText: string): void {
+  buildCtx.diagnostics.push({
+    level: 'warn',
+    type: 'build',
+    header: HEADER,
+    messageText,
+    lines: [],
+  });
+}
+
+const targetObject: CustomOutputTarget = {
   type: 'custom',
-  name: 'custom-suffix-output-target',
+  name: HEADER,
   generator: async (config, compilerCtx, buildCtx) => {
-    if (!config.compat?.additionalTagTransformers) {
-      buildCtx.diagnostics.push({
-        level: 'warn',
-        type: 'build',
-        header: 'custom-suffix-output-target',
-        messageText:
-          '`compat.additionalTagTransformers` is not enabled, so tag names will not be suffixed.',
-        lines: [],
-      });
+    if (config.extras?.tagNameTransform) {
+      warn(
+        buildCtx,
+        '`extras.tagNameTransform` is superseded by `additionalTagTransformers` and this output target since 3.0. Remove `extras.tagNameTransform`.',
+      );
+    }
+
+    if (!isTagTransformEnabled(config)) {
+      const flag =
+        stencilMajor(config) === 5
+          ? 'compat.additionalTagTransformers'
+          : 'extras.additionalTagTransformers';
+      warn(
+        buildCtx,
+        `\`${flag}\` is not enabled, so tag names will not be suffixed.`,
+      );
       return;
     }
 
@@ -44,7 +79,7 @@ const targetObject = {
     await compilerCtx.fs.writeFile(configPath, JSON.stringify(''));
     buildCtx.debug('Generated custom suffix config file');
   },
-} satisfies OutputTargetCustom;
+};
 
 /**
  * Writes a module that registers a Stencil tag transformer appending the
@@ -63,7 +98,7 @@ async function writeSuffixModule(
   const runtimeImport = findRuntimeExport(indexContent, SET_TAG_TRANSFORMER);
   if (runtimeImport === undefined) {
     throw new Error(
-      `custom-suffix-output-target: could not find \`${SET_TAG_TRANSFORMER}\` in ${path.join(outputDir, INDEX_FILE)}`,
+      `${HEADER}: \`${SET_TAG_TRANSFORMER}\` is not exported from ${path.join(outputDir, INDEX_FILE)}. On Stencil v4 add \`export { ${SET_TAG_TRANSFORMER} } from '@stencil/core';\` to src/index.ts.`,
     );
   }
 
@@ -78,8 +113,10 @@ async function writeSuffixModule(
     suffixModuleTypes,
   );
 
+  // When the runtime is declared inline in index.js, the suffix module
+  // imports from index.js, so prepending it there would create a cycle.
   const entryFiles = [
-    INDEX_FILE,
+    ...(runtimeImport.inline ? [] : [INDEX_FILE]),
     ...tagNames.flatMap((tag) => [`${tag}.js`, `${tag}2.js`]),
   ];
   for (const entryFile of entryFiles) {
@@ -92,9 +129,13 @@ export function createSuffixModule(
   runtimeImport: RuntimeExport,
   tagNames: string[],
 ): string {
+  const binding =
+    runtimeImport.exportName === SET_TAG_TRANSFORMER
+      ? SET_TAG_TRANSFORMER
+      : `${runtimeImport.exportName} as ${SET_TAG_TRANSFORMER}`;
   return [
     `import suffix from ${JSON.stringify(configImportPath)} with { type: "json" };`,
-    `import { ${runtimeImport.exportName} as ${SET_TAG_TRANSFORMER} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
+    `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
     `const tagNames = new Set(${JSON.stringify(tagNames)});`,
     'export const customSuffix = suffix;',
     'export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);',
@@ -130,13 +171,18 @@ async function prependSuffixImport(
 export interface RuntimeExport {
   moduleSpecifier: string;
   exportName: string;
+  /** The runtime is declared in index.js itself (v4, externalRuntime: false). */
+  inline?: boolean;
 }
 
 /**
- * Resolves where `publicName` is imported from in the generated `index.js`.
- * The runtime chunk mangles its export names, but the index re-exports the
- * public name, so following that export back to its import gives the
- * runtime module and its mangled export name, even in minified output.
+ * Resolves where `publicName` comes from in the generated `index.js`.
+ * Handles:
+ * - v5: `import { f as x } from "./chunk.js"; export { x as publicName };`
+ * - v4: `export { c as publicName } from "spec";`
+ * - v4 inline runtime: `function x() {}; export { x as publicName };`,
+ *   resolved to `./index.js` itself.
+ * Works on minified output, where runtime export names are mangled.
  */
 export function findRuntimeExport(
   indexContent: string,
@@ -148,36 +194,38 @@ export function findRuntimeExport(
     ts.ScriptTarget.Latest,
   );
 
-  const localName = findExportedLocalName(sourceFile, publicName);
-  if (localName === undefined) return undefined;
-
-  return findImportOfLocal(sourceFile, localName);
-}
-
-function findExportedLocalName(
-  sourceFile: ts.SourceFile,
-  publicName: string,
-): string | undefined {
   for (const statement of sourceFile.statements) {
-    if (!isNamedExportWithoutSource(statement)) continue;
+    if (
+      !ts.isExportDeclaration(statement) ||
+      statement.isTypeOnly ||
+      !statement.exportClause ||
+      !ts.isNamedExports(statement.exportClause)
+    ) {
+      continue;
+    }
 
     for (const specifier of statement.exportClause.elements) {
       if (specifier.name.text !== publicName) continue;
-      return (specifier.propertyName ?? specifier.name).text;
+      const localName = (specifier.propertyName ?? specifier.name).text;
+
+      if (statement.moduleSpecifier !== undefined) {
+        if (!ts.isStringLiteral(statement.moduleSpecifier)) return undefined;
+        return {
+          moduleSpecifier: statement.moduleSpecifier.text,
+          exportName: localName,
+        };
+      }
+
+      return (
+        findImportOfLocal(sourceFile, localName) ?? {
+          moduleSpecifier: `./${INDEX_FILE}`,
+          exportName: publicName,
+          inline: true,
+        }
+      );
     }
   }
   return undefined;
-}
-
-function isNamedExportWithoutSource(
-  statement: ts.Statement,
-): statement is ts.ExportDeclaration & { exportClause: ts.NamedExports } {
-  return (
-    ts.isExportDeclaration(statement) &&
-    statement.moduleSpecifier === undefined &&
-    statement.exportClause !== undefined &&
-    ts.isNamedExports(statement.exportClause)
-  );
 }
 
 function findImportOfLocal(
@@ -348,8 +396,8 @@ function toImportPath(relativePath: string): string {
   return posixPath.startsWith('.') ? posixPath : `./${posixPath}`;
 }
 
-export const target = (): OutputTargetCustom => targetObject;
+export const target = (): CustomOutputTarget => targetObject;
 
-export function customSuffixOutputTarget(): OutputTarget {
+export function customSuffixOutputTarget(): CustomOutputTarget {
   return target();
 }
