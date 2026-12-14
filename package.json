@@ -30,7 +30,6 @@
   },
   "homepage": "https://github.com/Cliffback/stencil-custom-suffix-output-target#readme",
   "dependencies": {
-    "@stencil/core": "5.0.0-beta.36",
     "typescript": "^5.8.3",
     "yargs": "^17.7.3"
   },
@@ -40,6 +39,10 @@
     "@types/postcss-safe-parser": "^5.0.4",
     "jest": "^30.0.2",
     "semantic-release": "^24.2.9",
-    "ts-jest": "^29.4.0"
+    "ts-jest": "^29.4.0",
+    "@stencil/core": "5.0.0-rc.23"
+  },
+  "peerDependencies": {
+    "@stencil/core": ">=4.39.0 <5 || >=5.0.0-rc.23"
   }
 }
