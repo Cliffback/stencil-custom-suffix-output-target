@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.typecheck.json",
-  "compilerOptions": {
-    "baseUrl": ".",
-    "paths": {
-      "@stencil/core": ["node_modules/@stencil/core-v4"]
-    }
-  }
-}
