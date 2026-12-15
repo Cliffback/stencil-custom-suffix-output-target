@@ -1,13 +1,13 @@
 import path from 'node:path';
 import type { ConfigLike, OutputTargetLike } from './stencil-types.ts';
 
-export const outputTargets = ['standalone', 'dist-custom-elements'];
-export const typesOutputTarget = 'types';
-export const relativePath = '../';
-export const fileName = 'custom-suffix.json';
+const outputTargets = ['standalone', 'dist-custom-elements'];
+const typesOutputTarget = 'types';
+const relativePath = '../';
+const fileName = 'custom-suffix.json';
 export const suffixModuleFileName = 'custom-suffix.js';
-export const componentTypesFile = 'components.d.ts';
-export const fallbackTypesDir = 'types';
+const componentTypesFile = 'components.d.ts';
+const fallbackTypesDir = 'types';
 
 function outputDirsOfType(
   stencilConfig: ConfigLike,
