@@ -1,0 +1,7 @@
+node_modules/
+test-results/
+playwright-report/
+probe-*/dist/
+probe-*/www/
+probe-*/src/components.d.ts
+probe-*/package-lock.json

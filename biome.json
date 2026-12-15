@@ -32,6 +32,16 @@
   },
   "overrides": [
     {
+      "includes": ["integration/probe-*/src/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedImports": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": [
         "src/test/tag-literal-check.data.ts"
       ],

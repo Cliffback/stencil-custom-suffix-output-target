@@ -52,14 +52,51 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+  integration:
+    name: integration (@stencil/core ${{ matrix.stencil }})
+    runs-on: ubuntu-latest
+    needs:
+      - build
+    strategy:
+      fail-fast: false
+      matrix:
+        stencil: ['4.39.0', '4.45.6', '5.0.0-rc.23']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            integration/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: integration
+      - name: Read Playwright version
+        id: pw
+        run: echo "version=$(node -p "require('./integration/package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
+      - run: npx playwright install --with-deps chromium
+        working-directory: integration
+      - run: bash integration/run.sh
+        env:
+          STENCIL_VERSION: ${{ matrix.stencil }}
   test:
     name: test
     runs-on: ubuntu-latest
-    needs: test-matrix
+    needs:
+      - test-matrix
+      - integration
     if: always()
     steps:
-      - name: Require all Stencil versions to pass
+      - name: Require all Stencil versions and integration runs to pass
         run: |
-          result="${{ needs.test-matrix.result }}"
-          echo "test-matrix result: $result"
-          test "$result" = "success"
+          matrix="${{ needs.test-matrix.result }}"
+          integration="${{ needs.integration.result }}"
+          echo "test-matrix result: $matrix"
+          echo "integration result: $integration"
+          test "$matrix" = "success" && test "$integration" = "success"
