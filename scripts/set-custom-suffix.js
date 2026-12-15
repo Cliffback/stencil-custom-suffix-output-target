@@ -90,45 +90,107 @@ if (!angular) {
 
 const angularDistDir = resolveDistDir(argv.angular, argv.angularDir);
 
-// Function that transforms the selector/tag
-function transformTag(str) {
-  return suffix ? `${str}${suffix}` : str;
-}
+// Angular selectors are compiled statically into the wrapper, so they are
+// patched as text. The helpers below are pure so they can be tested and ported.
 
-// Used to store the original selector in a comment after a transform.
-// Useful to keep if one needs to rerun the transform function with the original selector
-const originalSelectorComment = 'original-tag: ';
+// Stores the original tag next to a patched selector, so a re-run with another
+// suffix starts from the original tag instead of producing `tag--a--b`.
+const ORIGINAL_TAG_COMMENT = 'original-tag: ';
 
-// Regular expression to match component tag (or original tag if present).
-// Note: a bit annoying, but sometimes ' is used and other times ".
-const tagRegex = `["']([^"'\\[]+)["']`; // ignores directives, i.e. selectors with brackets ('[tag]')
-const componentRegex = `${tagRegex}(\\/\\*${originalSelectorComment}${tagRegex}\\*\\/)?`;
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Lookaheads to find location of component tags. Is combined with componentRegex.
-const lookaheadRegexList = [
-  `(?<=selector:\\s)`, // used in i0.ɵsetClassMetadata: <selector: 'my-button',>
-  `(?<=selectors:\\s\\[\\[)`, // used in i0.ɵɵdefineComponent: <selectors: [['my-button']],>
-  `(?<=ɵɵComponentDeclaration<[^,]+,\\s*)`, // used in i0.ɵɵComponentDeclaration<MyButton, "my-button",>
+// Positions where Angular puts a component selector:
+// - `selector: 'my-button'` (ɵsetClassMetadata / ɵɵngDeclareComponent)
+// - `selectors: [['my-button']]` (ɵɵdefineComponent)
+// - `ɵɵComponentDeclaration<MyButton, "my-button", ...>` (proxies.d.ts)
+const SELECTOR_PREFIXES = [
+  String.raw`\bselector\s*:\s*`,
+  String.raw`\bselectors\s*:\s*\[\s*\[\s*`,
+  String.raw`ɵɵComponentDeclaration<[^,]+,\s*`,
 ];
 
-// Using a lookahead for the tag name, finds all matches and replaces with transformed selector.
-function transformTagByLookahead(content, lookahead) {
-  const fullRegex = new RegExp(lookahead + componentRegex, 'g');
-  return content.replace(fullRegex, (_, tag, __, commentTag) => {
-    const originalSelector = commentTag ?? tag;
-    return `'${transformTag(originalSelector)}'/*${originalSelectorComment}'${originalSelector}'*/`;
-  });
+/**
+ * Reads this library's tag names from every `custom-suffix.js` the output
+ * target wrote (`const tagNames = new Set([...]);`).
+ * @param {string[]} sources contents of the custom-suffix.js files
+ * @returns {string[]}
+ */
+export function parseTagNames(sources) {
+  const tags = new Set();
+  for (const src of sources) {
+    const match = /const tagNames = new Set\((\[[^\]]*\])\);/.exec(src);
+    if (match) {
+      for (const tag of JSON.parse(match[1])) tags.add(tag);
+    }
+  }
+  return [...tags];
 }
 
-function transformTagInFile(filePath) {
-  let content = fs.readFileSync(filePath, 'utf8');
-
-  content = lookaheadRegexList.reduce(
-    (c, l) => transformTagByLookahead(c, l),
-    content,
+/**
+ * Suffixes the selectors of `tags` in `src`. Idempotent for the same suffix,
+ * and a changed suffix replaces the previous one.
+ * @param {string} src file content
+ * @param {string[]} tags this library's (unsuffixed) tag names
+ * @param {string} suffix e.g. `--app`
+ * @returns {{ out: string, patched: number, unpatched: string[] }}
+ */
+export function patchAngularSelectors(src, tags, suffix) {
+  if (tags.length === 0) return { out: src, patched: 0, unpatched: [] };
+  const tagAlt = tags.map(escapeRegex).join('|');
+  // A quoted selector, optionally followed by the original-tag comment of a
+  // previous run: 'my-button--x'/*original-tag: 'my-button'*/
+  const literal = String.raw`(?<q>["'])(?<value>[^"'\[\]]+)\k<q>(?<comment>\/\*${ORIGINAL_TAG_COMMENT}(?<q2>["'])(?<original>${tagAlt})\k<q2>\*\/)?`;
+  const re = new RegExp(
+    `(?<prefix>${SELECTOR_PREFIXES.join('|')})${literal}`,
+    'g',
   );
+  let patched = 0;
+  const out = src.replace(re, (...args) => {
+    const { prefix, value, comment, original: commented } = args.at(-1);
+    const original = comment ? commented : value;
+    if (!tags.includes(original)) return args[0];
+    patched++;
+    return `${prefix}'${original}${suffix}'/*${ORIGINAL_TAG_COMMENT}'${original}'*/`;
+  });
+  return { out, patched, unpatched: findUnpatchedSelectors(out, tags) };
+}
 
-  writeFileUnlinked(filePath, content);
+/**
+ * Lists own tags still present as a bare string literal (not inside an
+ * original-tag comment), i.e. selectors the patterns above did not reach.
+ * @param {string} src
+ * @param {string[]} tags
+ * @returns {string[]}
+ */
+export function findUnpatchedSelectors(src, tags) {
+  const withoutComments = src.replace(
+    new RegExp(String.raw`\/\*${ORIGINAL_TAG_COMMENT}[^*]*\*\/`, 'g'),
+    '',
+  );
+  return tags.filter((tag) =>
+    new RegExp(String.raw`(["'\x60])${escapeRegex(tag)}\1`).test(
+      withoutComments,
+    ),
+  );
+}
+
+function findFiles(dir, name) {
+  return fs
+    .readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((d) => d.isFile() && d.name === name)
+    .map((d) => path.join(d.parentPath ?? d.path, d.name));
+}
+
+const tags = parseTagNames(
+  findFiles(targetDistDir, 'custom-suffix.js').map((f) =>
+    fs.readFileSync(f, 'utf8'),
+  ),
+);
+if (tags.length === 0) {
+  console.error(
+    `No tag names found in ${targetDistDir}/**/custom-suffix.js. Build the library with customSuffixOutputTarget first.`,
+  );
+  process.exit(1);
 }
 
 const dirEntries = fs.readdirSync(angularDistDir, { withFileTypes: true });
@@ -144,13 +206,35 @@ const extraFiles = fs.existsSync(proxiesPath)
 const filesToPatch = [...fesmFiles, ...extraFiles];
 
 if (filesToPatch.length === 0) {
-  throw new Error(`No files matched in ${angularDistDir}.`);
+  console.error(`No files matched in ${angularDistDir}.`);
+  process.exit(1);
 }
 
-filesToPatch.forEach((f) => {
+let totalPatched = 0;
+const failures = [];
+const results = filesToPatch.map((f) => {
   const filePath = path.join(angularDistDir, f);
-  transformTagInFile(filePath);
+  const result = patchAngularSelectors(
+    fs.readFileSync(filePath, 'utf8'),
+    tags,
+    suffix,
+  );
+  totalPatched += result.patched;
+  for (const tag of result.unpatched) failures.push(`${filePath}: ${tag}`);
+  return { filePath, ...result };
 });
+
+if (totalPatched === 0 || failures.length > 0) {
+  console.error(
+    totalPatched === 0
+      ? `No Angular selectors for ${tags.join(', ')} found in ${filesToPatch.join(', ')} (${angularDistDir}).`
+      : `Some Angular selectors could not be patched:\n  ${failures.join('\n  ')}`,
+  );
+  console.error('No files were changed.');
+  process.exit(1);
+}
+
+for (const { filePath, out } of results) writeFileUnlinked(filePath, out);
 
 console.log(`\nAngular wrapper patched successfully for "${angular}"`);
 console.log(`Files patched: ${filesToPatch.join(', ')}\n`);
