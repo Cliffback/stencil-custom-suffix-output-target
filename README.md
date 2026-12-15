@@ -12,6 +12,7 @@
 - [🔧 How It Works](#-how-it-works)
 - [📝 Example](#-example)
 - [✅ Supported Stencil Versions](#-supported-stencil-versions)
+- [📋 Requirements](#-requirements)
 - [📦 Installation](#-installation)
 - [🧹 sideEffects](#-sideeffects)
 - [⬆ Migrating from 2.x to 3.0](#-migrating-from-2x-to-30)
@@ -129,6 +130,13 @@ const myCss = () => `${transformTag("my-checkbox")} { /* styles */ }`;
 The peer dependency range is `@stencil/core: >=4.39.0 <5 || >=5.0.0-rc.23`. Earlier v5 betas/rcs are not supported.
 
 ---
+
+## 📋 Requirements
+
+- Node.js >= 18.20 or >= 20.10.
+- A bundler that supports JSON import attributes (`import x from "./custom-suffix.json" with { type: "json" }`): webpack >= 5.90, esbuild >= 0.19.7, current Vite/Rollup.
+- TypeScript >= 5.3 if you type-check the generated output.
+- Jest consumers need ESM support or a transform that handles import attributes.
 
 ## 📦 Installation
 
@@ -287,6 +295,8 @@ After configuring the suffix (and running the angular patch if applicable), you 
 - On v4, requires `export { setTagTransformer } from '@stencil/core';` in `src/index.ts`.
 - All packages need to be in the same node_modules tree.
 - Requires consumer apps to manage and update `custom-suffix.json`.  
+- `set-custom-suffix` writes `dist/custom-suffix.json`, while the target places it one level above the first `standalone`/`dist-custom-elements` output dir. Keep that dir directly under `dist/` (e.g. `dist/components`).
+- Every build rewrites `custom-suffix.json` to `""`. In watch mode, re-run `set-custom-suffix` after rebuilds.
 - Multiple apps must use **different suffixes** to avoid conflicts.
 - Multiple versions of the same library in one app is not supported.
 - On Stencil v4 with `externalRuntime: true`, libraries using this target that share one `@stencil/core/internal/client` instance (same app bundle, or microfrontends sharing `@stencil/core` via Module Federation/import maps) share one tag transformer: the last-loaded library's transformer wins. Separately bundled microfrontends, Stencil v5, and `externalRuntime: false` are unaffected.
