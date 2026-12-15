@@ -127,7 +127,7 @@ const myCss = () => `${transformTag("my-checkbox")} { /* styles */ }`;
 | v4 | `>=4.39.0 <5` | `extras.additionalTagTransformers` | `dist-custom-elements` |
 | v5 | `>=5.0.0-rc.23` | `compat.additionalTagTransformers` | `standalone` |
 
-The peer dependency range is `@stencil/core: >=4.39.0 <5 || >=5.0.0-rc.23`. Earlier v5 betas/rcs are not supported.
+The peer dependency range is `@stencil/core: >=4.39.0 <5 || >=5.0.0-rc.23 <6`. Earlier v5 betas/rcs are not supported.
 
 ---
 
@@ -227,7 +227,7 @@ Without this, Stencil v4 does not export `setTagTransformer` from `index.js`. Wi
 3. **v4 only:** add `export { setTagTransformer } from '@stencil/core';` to `src/index.ts` (see [Stencil v4](#stencil-v4)).
 4. **New file `<dir>/custom-suffix.js`** (plus `custom-suffix.d.ts`) is generated in each output directory. If you use `sideEffects`, add an entry for each (see [sideEffects](#-sideeffects)).
 5. **`set-custom-suffix` is unchanged.** Keep the same `postinstall` script; it still writes `dist/custom-suffix.json`.
-6. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23` (now a peer dependency).
+6. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23 <6` (now a peer dependency).
 
 ---
 
