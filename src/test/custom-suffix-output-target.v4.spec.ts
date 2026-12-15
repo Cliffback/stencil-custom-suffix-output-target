@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { findRuntimeExport } from '../custom-suffix-output-target.ts';
-import { CustomSuffixHelper } from '../custom-suffix-utils.ts';
+import { getSuffixPaths } from '../custom-suffix-utils.ts';
 import type { ConfigLike } from '../stencil-types.ts';
 import { v4TestData as v4Index } from './custom-suffix-output-target.data.ts';
 import {
@@ -161,9 +161,9 @@ describe('customSuffixOutputTarget - Stencil v5 config', () => {
   });
 });
 
-describe('CustomSuffixHelper', () => {
+describe('getSuffixPaths', () => {
   it('collects dist-custom-elements dirs and the v4 types path', () => {
-    const helper = new CustomSuffixHelper({
+    const helper = getSuffixPaths({
       outputTargets: [
         { type: 'dist-custom-elements', dir: 'dist/components' },
         { type: 'dist-custom-elements', dir: 'dist/react-components' },
@@ -182,7 +182,7 @@ describe('CustomSuffixHelper', () => {
   });
 
   it('uses standalone dirs and the types target dir on v5', () => {
-    const helper = new CustomSuffixHelper({
+    const helper = getSuffixPaths({
       outputTargets: [
         { type: 'standalone', dir: 'dist/components' },
         { type: 'types', dir: 'dist/typings' },

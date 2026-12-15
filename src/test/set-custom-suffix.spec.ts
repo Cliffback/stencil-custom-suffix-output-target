@@ -1,18 +1,42 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-const SCRIPT = path.resolve(__dirname, '../../scripts/set-custom-suffix.js');
+import {
+  CliError,
+  findUnpatchedSelectors,
+  parseArgs,
+  patchAngularSelectors,
+  run as runCli,
+  toSuffix,
+} from '../cli/set-custom-suffix-core.ts';
 
 const ANGULAR_SOURCE = `selectors: [['my-button']],`;
 const ANGULAR_EXPECTED = `selectors: [['my-button--app'/*original-tag: 'my-button'*/]],`;
 const SUFFIX_MODULE = `const tagNames = new Set(["my-button","my-card"]);\n`;
-const LIB_FILES = { 'components/custom-suffix.js': SUFFIX_MODULE };
+const LIB_FILES = {
+  'components/custom-suffix.js': SUFFIX_MODULE,
+  'custom-suffix.json': '""',
+};
 
-function run(args: string[]) {
-  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+/** Runs the CLI in-process, like the bin: CliError → stderr + status 1. */
+function run(args: string[], packages: Record<string, string> = {}) {
+  const stdout: string[] = [];
+  try {
+    runCli(parseArgs(args), {
+      resolvePackageDir: (name) => {
+        if (!packages[name]) throw new CliError(`Cannot find ${name}`);
+        return packages[name];
+      },
+      log: (message) => stdout.push(message),
+    });
+    return { status: 0, stdout: stdout.join('\n'), stderr: '' };
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return { status: 1, stdout: stdout.join('\n'), stderr: error.message };
+  }
 }
+
+const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function createPackage(
   root: string,
@@ -42,7 +66,7 @@ describe('set-custom-suffix', () => {
   });
 
   it('writes the suffix into --target-dir', () => {
-    const targetDir = createPackage(root, 'lib', {});
+    const targetDir = createPackage(root, 'lib', LIB_FILES);
 
     const result = run(['--set', 'app', '--target-dir', targetDir]);
 
@@ -76,10 +100,7 @@ describe('set-custom-suffix', () => {
   });
 
   it('does not modify hardlinked copies of patched files', () => {
-    const targetDir = createPackage(root, 'lib', {
-      ...LIB_FILES,
-      'custom-suffix.json': '""',
-    });
+    const targetDir = createPackage(root, 'lib', LIB_FILES);
     const angularDir = createPackage(root, 'ng', {
       'fesm2022.js': ANGULAR_SOURCE,
     });
@@ -106,7 +127,7 @@ describe('set-custom-suffix', () => {
   });
 
   it('skips the angular wrapper when --angular is empty', () => {
-    const targetDir = createPackage(root, 'lib', {});
+    const targetDir = createPackage(root, 'lib', LIB_FILES);
 
     const result = run([
       '--set',
@@ -118,6 +139,111 @@ describe('set-custom-suffix', () => {
     ]);
 
     expect(result.status).toBe(0);
+  });
+
+  it('resolves --target and --angular package names', () => {
+    const targetDir = createPackage(root, 'lib', LIB_FILES);
+    const angularDir = createPackage(root, 'ng', {
+      'fesm2022.js': ANGULAR_SOURCE,
+    });
+
+    const result = run(
+      ['--set', 'app', '--target', '@org/lib', '--angular', '@org/ng'],
+      { '@org/lib': targetDir, '@org/ng': angularDir },
+    );
+
+    expect(result.status).toBe(0);
+    expect(readJson(path.join(targetDir, 'dist', 'custom-suffix.json'))).toBe(
+      '--app',
+    );
+    expect(
+      fs.readFileSync(path.join(angularDir, 'dist', 'fesm2022.js'), 'utf8'),
+    ).toBe(ANGULAR_EXPECTED);
+  });
+
+  describe('config discovery', () => {
+    it.each([
+      ['dist/x/y', 'dist/x/custom-suffix.json'],
+      ['www/build', 'www/custom-suffix.json'],
+    ])('updates the config of an output dir at %s', (outputDir, config) => {
+      const dir = path.join(root, 'lib');
+      for (const [file, content] of [
+        [`${outputDir}/custom-suffix.js`, SUFFIX_MODULE],
+        [config, '""'],
+      ]) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), content);
+      }
+
+      const result = run(['--set', 'app', '--target-dir', dir]);
+
+      expect(result.status).toBe(0);
+      expect(readJson(path.join(dir, config))).toBe('--app');
+      expect(fs.existsSync(path.join(dir, 'dist', 'custom-suffix.json'))).toBe(
+        config.startsWith('dist/custom-suffix.json'),
+      );
+    });
+
+    it('updates every config and skips node_modules', () => {
+      const dir = createPackage(root, 'lib', {
+        'custom-suffix.json': '""',
+        'x/y/custom-suffix.json': '""',
+      });
+      const nested = path.join(
+        dir,
+        'node_modules',
+        'dep',
+        'custom-suffix.json',
+      );
+      fs.mkdirSync(path.dirname(nested), { recursive: true });
+      fs.writeFileSync(nested, '""');
+
+      const result = run(['--set', 'app', '--target-dir', dir]);
+
+      expect(result.status).toBe(0);
+      expect(readJson(path.join(dir, 'dist', 'custom-suffix.json'))).toBe(
+        '--app',
+      );
+      expect(
+        readJson(path.join(dir, 'dist', 'x', 'y', 'custom-suffix.json')),
+      ).toBe('--app');
+      expect(readJson(nested)).toBe('');
+    });
+
+    it('fails when the library has no custom-suffix.json', () => {
+      const dir = createPackage(root, 'lib', {});
+
+      const result = run(['--set', 'app', '--target-dir', dir]);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('No custom-suffix.json found');
+    });
+  });
+
+  describe('suffix validation', () => {
+    it.each(['app', 'my-app', 'a1', '2'])('accepts %j', (value) => {
+      expect(toSuffix(value)).toBe(`--${value}`);
+    });
+
+    it.each(['', '-x', 'x-', 'a--b', 'App', 'my app', 'a"b', 'a\\b', 'a_b'])(
+      'rejects %j',
+      (value) => {
+        expect(() => toSuffix(value)).toThrow(CliError);
+      },
+    );
+
+    it('explains a leading "-"', () => {
+      expect(() => toSuffix('-x')).toThrow(/CLI adds "--" itself/);
+    });
+
+    it('fails without writing anything', () => {
+      const dir = createPackage(root, 'lib', LIB_FILES);
+
+      const result = run(['--set=-x', '--target-dir', dir]);
+
+      expect(result.status).not.toBe(0);
+      expect(readJson(path.join(dir, 'dist', 'custom-suffix.json'))).toBe('');
+    });
   });
 
   it('requires --target or --target-dir', () => {
@@ -189,12 +315,16 @@ describe('set-custom-suffix', () => {
       );
     });
 
-    it('fails without changing files when nothing matches', () => {
+    it('fails without changing any file when nothing matches', () => {
       const source = `selector: 'other-tag'`;
       const { result, out } = patch(source);
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('No Angular selectors');
       expect(out).toBe(source);
+      // The library config is not written either.
+      expect(
+        readJson(path.join(root, 'lib', 'dist', 'custom-suffix.json')),
+      ).toBe('');
     });
 
     it('fails and names a selector it cannot patch', () => {
@@ -203,10 +333,34 @@ describe('set-custom-suffix', () => {
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('fesm2022.js: my-card');
       expect(out).toBe(source);
+      expect(
+        readJson(path.join(root, 'lib', 'dist', 'custom-suffix.json')),
+      ).toBe('');
+    });
+
+    it('patches backtick selectors', () => {
+      const source = 'selector: `my-button`';
+      const { result, out } = patch(source);
+      expect(result.status).toBe(0);
+      expect(out).toBe(
+        "selector: 'my-button--app'/*original-tag: 'my-button'*/",
+      );
+    });
+
+    it('uses the same quotes for patching and the leftover check', () => {
+      for (const q of ["'", '"', '`']) {
+        const src = `selector: ${q}my-button${q}`;
+        expect(findUnpatchedSelectors(src, ['my-button'])).toEqual([
+          'my-button',
+        ]);
+        expect(
+          patchAngularSelectors(src, ['my-button'], '--x').unpatched,
+        ).toEqual([]);
+      }
     });
 
     it('fails when the library has no custom-suffix.js', () => {
-      createPackage(root, 'lib', {});
+      createPackage(root, 'lib', { 'custom-suffix.json': '""' });
       const { result } = patch(ANGULAR_SOURCE);
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('No tag names found');
