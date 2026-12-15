@@ -5,6 +5,9 @@ export const standaloneTestData = {
   component:
     // biome-ignore lint/suspicious/noTemplateCurlyInString: captured minified output
     'import{i as e,l as t,n,r,t as i}from"./runtime.js";import{n as a}from"./p-child2.js";const o=e(class extends i{constructor(e){super(),e!==!1&&this.__registerHost(),this.__attachShadow()}render(){return r(`p-child`,{key:`0`})}static get style(){return`${t(`p-child`)}{color:red}`}},[1,`p-parent`]);',
+  /** `index` with the setTagTransformer export stripped. */
+  missingSetTagTransformer:
+    'export{a as setNonce,o as setPlatformOptions,s as setRegistry,l as transformTag}from"./runtime.js";',
   loader:
     'import{a as e,c as t,l as n,n as r,o as i,s as a}from"./runtime.js";let f=!1;function p(){f||(f=!0,r(n))}function m(){f=!1}p();export{e as setNonce,i as setPlatformOptions,a as setRegistry,t as setTagTransformer,p as start,m as stop,n as transformTag};',
 };

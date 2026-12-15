@@ -1,5 +1,8 @@
 import path from 'node:path';
-import { findRuntimeExport } from '../custom-suffix-output-target.ts';
+import {
+  findRuntimeExport,
+  isTagTransformEnabled,
+} from '../custom-suffix-output-target.ts';
 import type { ConfigLike } from '../stencil-types.ts';
 import {
   standaloneTestData,
@@ -40,8 +43,7 @@ const majors: Major[] = [
     target: 'standalone',
     flag: 'compat',
     index: standaloneTestData.index,
-    missingIndex:
-      'export{a as setNonce,o as setPlatformOptions,s as setRegistry,l as transformTag}from"./runtime.js";',
+    missingIndex: standaloneTestData.missingSetTagTransformer,
     component: standaloneTestData.component,
     runtimeImport: 'import { c as setTagTransformer } from "./runtime.js";',
   },
@@ -114,11 +116,11 @@ describe.each(majors)('customSuffixOutputTarget - Stencil $name', (major) => {
     );
   };
 
-  it(`${major.name}: reports an error and skips the dir when setTagTransformer is not exported`, async () => {
+  it(`${major.name}: reports an error and skips shared output when setTagTransformer is not exported`, async () => {
     useTypesTags();
     setup.fileSystem[setup.indexPath] = major.missingIndex;
 
-    await expect(setup.runGenerator()).resolves.not.toThrow();
+    await setup.runGenerator();
 
     expect(setup.build.diagnostics).toEqual([
       expect.objectContaining({
@@ -127,7 +129,8 @@ describe.each(majors)('customSuffixOutputTarget - Stencil $name', (major) => {
       }),
     ]);
     expect(setup.fileSystem[setup.suffixModulePath]).toBeUndefined();
-    expectSharedOutput();
+    expect(setup.fileSystem['/mock/dist/custom-suffix.json']).toBeUndefined();
+    expect(setup.fileSystem[setup.typesPath]).toBeUndefined();
   });
 
   it(`${major.name}: warns and skips the dir when index.js is missing`, async () => {
@@ -243,5 +246,46 @@ describe('findRuntimeExport - inline detection', () => {
         'setTagTransformer',
       ),
     ).not.toHaveProperty('inline');
+  });
+});
+
+describe('isTagTransformEnabled', () => {
+  it('treats a truthy non-boolean compat value as enabled', () => {
+    expect(
+      isTagTransformEnabled({ compat: { additionalTagTransformers: 'prod' } }),
+    ).toBe(true);
+  });
+
+  it('lets compat win over extras when set', () => {
+    expect(
+      isTagTransformEnabled({
+        compat: { additionalTagTransformers: false },
+        extras: { additionalTagTransformers: true },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe('customSuffixOutputTarget - no components', () => {
+  const setup = new TestComponentSetup({
+    tagName: 'my-component',
+    dependencies: [],
+    outputPath: '/mock/dist/components',
+  });
+
+  beforeEach(() => {
+    mockSetup(setup);
+    setup.build.components = [];
+  });
+
+  it('writes a suffix module with an empty tag set', async () => {
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).not.toContainEqual(
+      expect.objectContaining({ level: 'error' }),
+    );
+    expect(setup.fileSystem[setup.suffixModulePath]).toContain(
+      'const tagNames = new Set([]);',
+    );
   });
 });

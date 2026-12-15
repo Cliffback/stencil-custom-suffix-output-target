@@ -19,6 +19,8 @@ const HEADER = 'custom-suffix-output-target';
 
 /** Whether Stencil keeps the tag transformer (v5 `compat`, v4 `extras`). */
 export function isTagTransformEnabled(config: ConfigLike): boolean {
+  // `compat` wins whenever it sets the flag (even to false); otherwise
+  // fall back to `extras`. Any truthy value (e.g. 'prod') counts as enabled.
   return Boolean(
     config.compat?.additionalTagTransformers ??
       config.extras?.additionalTagTransformers,
@@ -79,15 +81,20 @@ const targetObject: CustomOutputTarget = {
     );
     const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
 
+    let missingExport = false;
     for (const outputDir of outputDirs) {
-      await writeSuffixModule(
+      const result = await writeSuffixModule(
         compilerCtx.fs,
         buildCtx,
         outputDir,
         configPath,
         tagNames,
       );
+      if (result === 'missing-export') missingExport = true;
     }
+    // The build is broken without setTagTransformer, so do not write
+    // shared output that would suggest it succeeded.
+    if (missingExport) return;
 
     await transformComponentTypes(compilerCtx.fs, typesPath, tagNames);
 
@@ -107,12 +114,12 @@ async function writeSuffixModule(
   outputDir: string,
   configPath: string,
   tagNames: string[],
-): Promise<void> {
+): Promise<'missing-export' | undefined> {
   const indexPath = path.join(outputDir, INDEX_FILE);
   const indexContent = await readOptional(fs, indexPath);
   if (indexContent === undefined) {
     warn(buildCtx, `${indexPath} was not found, so it is not suffixed.`);
-    return;
+    return undefined;
   }
 
   const runtimeImport = findRuntimeExport(indexContent, SET_TAG_TRANSFORMER);
@@ -122,7 +129,7 @@ async function writeSuffixModule(
       'error',
       `\`${SET_TAG_TRANSFORMER}\` is not exported from ${indexPath}. On Stencil v4 add \`export { ${SET_TAG_TRANSFORMER} } from '@stencil/core';\` to src/index.ts.`,
     );
-    return;
+    return 'missing-export';
   }
 
   const suffixModule = createSuffixModule(
@@ -148,6 +155,7 @@ async function writeSuffixModule(
   for (const entryFile of entryFiles) {
     await prependSuffixImport(fs, path.join(outputDir, entryFile));
   }
+  return undefined;
 }
 
 export function createSuffixModule(
