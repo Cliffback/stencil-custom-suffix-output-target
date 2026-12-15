@@ -1,153 +1,25 @@
-export const testData = {
-  input: `import { proxyCustomElement, HTMLElement, h, Host } from '@stencil/core/internal/client';
-import { d as defineCustomElement$5 } from './my-button2.js';
-import { d as defineCustomElement$4 } from './my-checkbox2.js';
-import { d as defineCustomElement$3 } from './my-icon2.js';
-import { d as defineCustomElement$2 } from './my-spinner2.js';
+// Captured from Stencil 5.0.0-rc.23 standalone output.
+export const standaloneTestData = {
+  index:
+    'export{a as setNonce,o as setPlatformOptions,s as setRegistry,c as setTagTransformer,l as transformTag}from"./runtime.js";',
+  component:
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: captured minified output
+    'import{i as e,l as t,n,r,t as i}from"./runtime.js";import{n as a}from"./p-child2.js";const o=e(class extends i{constructor(e){super(),e!==!1&&this.__registerHost(),this.__attachShadow()}render(){return r(`p-child`,{key:`0`})}static get style(){return`${t(`p-child`)}{color:red}`}},[1,`p-parent`]);',
+  /** `index` with the setTagTransformer export stripped. */
+  missingSetTagTransformer:
+    'export{a as setNonce,o as setPlatformOptions,s as setRegistry,l as transformTag}from"./runtime.js";',
+  loader:
+    'import{a as e,c as t,l as n,n as r,o as i,s as a}from"./runtime.js";let f=!1;function p(){f||(f=!0,r(n))}function m(){f=!1}p();export{e as setNonce,i as setPlatformOptions,a as setRegistry,t as setTagTransformer,p as start,m as stop,n as transformTag};',
+};
 
-const myComponentCss = "my-button{background-color:#007bff}my-checkbox{border:1px solid #ccc}component{padding:10px}#component{display:block}.component{color:#333}::slotted(my-button){font-weight:bold;}";
-
-const MyComponent$1 = /*@__PURE__*/ proxyCustomElement(class MyComponent extends HTMLElement {
-    constructor() {
-        super();
-        this.__registerHost();
-        this.__attachShadow();
-    }
-    render() {
-        this.el.createElement('my-checkbox');
-        this.el.querySelector('my-component');
-        this.el.querySelector('#my-component');
-        this.el.querySelector('.my-component');
-        this.el.querySelector('parent > my-component + my-component');
-        this.el.querySelector('previous + my-component');
-        this.el.querySelector('my-component[attribute="value"]');
-        this.el.querySelector('my-component:pseudo-class');
-        this.el.querySelector('my-checkbox');
-        this.el.querySelector('my-button');
-        return (h(Host, { key: '5ef84b3e706ca72cc500a1b61e141eced318a02b' }, h("div", { key: '8f31ecdb2d02770ec98aedb3fb2ecd356cafe70f' }, h("span", { key: '5872f0b4844490cbb16388065d5c1215603fb626' }, "Hello, World!"), h("my-button", { key: '3db7e9a0b09b9a298e47211007819383ef683749' }, "Click me!"), h("my-checkbox", { key: '085ed1f662211ea5ec5f377309cfeb26a8cafcd0' }, "Check me!"))));
-    }
-    get el() { return this; }
-    static get style() { return myComponentCss; }
-}, [1, "my-component"]);
-function defineCustomElement$1() {
-    if (typeof customElements === "undefined") {
-        return;
-    }
-    const components = ["my-component", "my-button", "my-checkbox", "my-icon", "my-spinner"];
-    components.forEach(tagName => { switch (tagName) {
-        case "my-component":
-            if (!customElements.get(tagName)) {
-                customElements.define(tagName, MyComponent$1);
-            }
-            break;
-        case "my-button":
-            if (!customElements.get(tagName)) {
-                defineCustomElement$5();
-            }
-            break;
-        case "my-checkbox":
-            if (!customElements.get(tagName)) {
-                defineCustomElement$4();
-            }
-            break;
-        case "my-icon":
-            if (!customElements.get(tagName)) {
-                defineCustomElement$3();
-            }
-            break;
-        case "my-spinner":
-            if (!customElements.get(tagName)) {
-                defineCustomElement$2();
-            }
-            break;
-    } });
-}
-
-// Stencil v4.39.0 introduces transformTag helper function for tag name transformations
-if (!customElements.get(transformTag(tagName))) {
-   customElements.define(transformTag(tagName), StnCard$1);
-}
-
-const MyComponent = MyComponent$1;
-const defineCustomElement = defineCustomElement$1;
-
-export { MyComponent, defineCustomElement };
-//# sourceMappingURL=my-component.js.map
-
-//# sourceMappingURL=my-component.js.map
+// Synthetic (not captured from Stencil): runtime imported into index.js and
+// re-exported locally. Still valid ESM that findRuntimeExport must resolve.
+export const syntheticImportExportIndex = {
+  readable: `import { c as setAssetPath, d as setRegistry, f as setTagTransformer } from "./runtime.js";
+import { MyComponent, defineCustomElement } from "./my-component.js";
+export { MyComponent, defineCustomElement as defineCustomElementMyComponent, setAssetPath, setRegistry, setTagTransformer };
 `,
-  expectedOutput: `import suffix from "../custom-suffix.json" with { type: "json" };
-import { proxyCustomElement, HTMLElement, h, Host } from "@stencil/core/internal/client";
-import { d as defineCustomElement$5 } from "./my-button2.js";
-import { d as defineCustomElement$4 } from "./my-checkbox2.js";
-import { d as defineCustomElement$3 } from "./my-icon2.js";
-import { d as defineCustomElement$2 } from "./my-spinner2.js";
-const myComponentCss = \`my-button\${suffix}{background-color:#007bff}my-checkbox\${suffix}{border:1px solid #ccc}component{padding:10px}#component{display:block}.component{color:#333}::slotted(my-button\${suffix}){font-weight:bold;}\`;
-const MyComponent$1 = /*@__PURE__*/ proxyCustomElement(class MyComponent extends HTMLElement {
-    constructor() {
-        super();
-        this.__registerHost();
-        this.__attachShadow();
-    }
-    render() {
-        this.el.createElement(\`my-checkbox\${suffix}\`);
-        this.el.querySelector(\`my-component\${suffix}\`);
-        this.el.querySelector("#my-component");
-        this.el.querySelector(".my-component");
-        this.el.querySelector(\`parent > my-component\${suffix} + my-component\${suffix}\`);
-        this.el.querySelector(\`previous + my-component\${suffix}\`);
-        this.el.querySelector(\`my-component\${suffix}[attribute="value"]\`);
-        this.el.querySelector(\`my-component\${suffix}:pseudo-class\`);
-        this.el.querySelector(\`my-checkbox\${suffix}\`);
-        this.el.querySelector(\`my-button\${suffix}\`);
-        return (h(Host, { key: "5ef84b3e706ca72cc500a1b61e141eced318a02b" }, h("div", { key: "8f31ecdb2d02770ec98aedb3fb2ecd356cafe70f" }, h("span", { key: "5872f0b4844490cbb16388065d5c1215603fb626" }, "Hello, World!"), h("my-button" + suffix, { key: "3db7e9a0b09b9a298e47211007819383ef683749" }, "Click me!"), h("my-checkbox" + suffix, { key: "085ed1f662211ea5ec5f377309cfeb26a8cafcd0" }, "Check me!"))));
-    }
-    get el() { return this; }
-    static get style() { return myComponentCss; }
-}, [1, "my-component"]);
-function defineCustomElement$1() {
-    if (typeof customElements === "undefined") {
-        return;
-    }
-    const components = ["my-component", "my-button", "my-checkbox", "my-icon", "my-spinner"];
-    components.forEach(tagName => {
-        switch (tagName) {
-            case "my-component":
-                if (!customElements.get(tagName + suffix)) {
-                    customElements.define(tagName + suffix, MyComponent$1);
-                }
-                break;
-            case "my-button":
-                if (!customElements.get(tagName + suffix)) {
-                    defineCustomElement$5();
-                }
-                break;
-            case "my-checkbox":
-                if (!customElements.get(tagName + suffix)) {
-                    defineCustomElement$4();
-                }
-                break;
-            case "my-icon":
-                if (!customElements.get(tagName + suffix)) {
-                    defineCustomElement$3();
-                }
-                break;
-            case "my-spinner":
-                if (!customElements.get(tagName + suffix)) {
-                    defineCustomElement$2();
-                }
-                break;
-        }
-    });
-}
-// Stencil v4.39.0 introduces transformTag helper function for tag name transformations
-if (!customElements.get(tagName + suffix)) {
-    customElements.define(tagName + suffix, StnCard$1);
-}
-const MyComponent = MyComponent$1;
-const defineCustomElement = defineCustomElement$1;
-export { MyComponent, defineCustomElement };
-`,
+  minified: `import{c as e,d as t,f as n}from"./runtime.js";import{MyComponent as r}from"./my-component.js";export{r as MyComponent,e as setAssetPath,t as setRegistry,n as setTagTransformer};`,
 };
 
 export const typesTestData = {
@@ -261,4 +133,27 @@ declare module "@stencil/core" {
     }
 }
 `,
+};
+
+export const chunkedStandaloneTestData = {
+  index:
+    'export{a as setNonce,c as setTagTransformer,l as transformTag}from"./p-runtime.js";',
+  component: `export{M as MyComponent,d as defineCustomElement}from"./p-a1b2c3.js";`,
+  dependency: `export{d as defineCustomElement}from"./p-d4e5f6.js";`,
+};
+
+// Captured from Stencil 4.45 dist-custom-elements with
+// `export { setTagTransformer } from '@stencil/core';` in src/index.ts.
+export const v4TestData = {
+  externalRuntime:
+    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions,setTagTransformer,transformTag}from"@stencil/core/internal/client";',
+  singleExportChunk:
+    'export{g as getAssetPath,r as render,s as setAssetPath,a as setNonce,b as setPlatformOptions,c as setTagTransformer,t as transformTag}from"./p-BuGLDOrk.js";export{PChild,defineCustomElement as defineCustomElementPChild}from"./p-child.js";',
+  inline:
+    'var B=void 0;function J(e){B=e}function G(e){return B?B(e):e}export{J as setTagTransformer,G as transformTag};',
+  // Component entry; shared code lives in a chunk or the external runtime.
+  component:
+    'import{t as transformTag,p as proxyCustomElement,h}from"./p-BuGLDOrk.js";const PParent=proxyCustomElement(class extends HTMLElement{render(){return h("my-button")}},[1,"my-component"]);export{PParent as MyComponent};',
+  missing:
+    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions}from"@stencil/core/internal/client";',
 };

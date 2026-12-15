@@ -1,0 +1,52 @@
+/**
+ * Minimal structural types for the parts of the Stencil compiler API this
+ * output target uses. They are kept local so the package works with both
+ * Stencil v4 and v5 without importing either major's types at runtime.
+ */
+
+export interface OutputTargetLike {
+  type: string;
+  dir?: string;
+}
+
+export interface ConfigLike {
+  outputTargets?: readonly OutputTargetLike[];
+  /** Stencil v5. */
+  compat?: { additionalTagTransformers?: unknown };
+  /** Stencil v4. */
+  extras?: { additionalTagTransformers?: unknown; tagNameTransform?: unknown };
+}
+
+export interface DiagnosticLike {
+  level: 'error' | 'warn' | 'info' | 'log' | 'debug';
+  type: string;
+  header?: string;
+  messageText: string;
+  lines: unknown[];
+}
+
+export interface BuildCtxLike {
+  components: readonly { tagName: string }[];
+  diagnostics: DiagnosticLike[];
+  debug: (message: string) => void;
+}
+
+export interface CompilerFsLike {
+  readFile: (filePath: string) => Promise<string>;
+  writeFile: (filePath: string, content: string) => Promise<unknown>;
+}
+
+export interface CompilerCtxLike {
+  fs: CompilerFsLike;
+}
+
+export interface CustomOutputTarget {
+  type: 'custom';
+  name: string;
+  generator: (
+    config: ConfigLike,
+    compilerCtx: CompilerCtxLike,
+    buildCtx: BuildCtxLike,
+    docs?: unknown,
+  ) => Promise<void>;
+}

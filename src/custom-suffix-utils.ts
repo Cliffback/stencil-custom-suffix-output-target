@@ -1,21 +1,38 @@
 import path from 'node:path';
-import type { Config } from '@stencil/core';
+import type { ConfigLike, OutputTargetLike } from './stencil-types.ts';
 
-export const outputTarget = 'dist-custom-elements';
-export const relativePath = '../';
-export const fileName = 'custom-suffix.json';
-export const compnentTypesFile = 'types/components.d.ts';
+const outputTargets = ['standalone', 'dist-custom-elements'];
+const typesOutputTarget = 'types';
+const relativePath = '../';
+const fileName = 'custom-suffix.json';
+export const suffixModuleFileName = 'custom-suffix.js';
+const componentTypesFile = 'components.d.ts';
+const fallbackTypesDir = 'types';
+
+function outputDirsOfType(
+  stencilConfig: ConfigLike,
+  types: readonly string[],
+): string[] {
+  return (stencilConfig.outputTargets ?? []).flatMap(
+    (target: OutputTargetLike) =>
+      types.includes(String(target.type)) && typeof target.dir === 'string'
+        ? [target.dir]
+        : [],
+  );
+}
 
 export class CustomSuffixHelper {
-  constructor(stencilConfig: Config) {
-    this.outputDir =
-      stencilConfig.outputTargets?.find(
-        (target) => target.type === 'dist-custom-elements',
-      )?.dir ?? '';
-    this.configPath = path.join(this.outputDir, relativePath, fileName);
-    this.typesPath = path.join(this.outputDir, relativePath, compnentTypesFile);
+  constructor(stencilConfig: ConfigLike) {
+    this.outputDirs = outputDirsOfType(stencilConfig, outputTargets);
+    const primaryDir = this.outputDirs[0] ?? '';
+    this.configPath = path.join(primaryDir, relativePath, fileName);
+
+    const typesDir =
+      outputDirsOfType(stencilConfig, [typesOutputTarget])[0] ??
+      path.join(primaryDir, relativePath, fallbackTypesDir);
+    this.typesPath = path.join(typesDir, componentTypesFile);
   }
-  outputDir: string;
+  outputDirs: string[];
   configPath: string;
   typesPath: string;
 }

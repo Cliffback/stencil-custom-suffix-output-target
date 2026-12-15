@@ -1,349 +1,308 @@
-/** biome-ignore-all lint/suspicious/noTemplateCurlyInString: This is intended to create a template literal in the final output */
-import type { Config } from '@stencil/core';
-import type {
-  BuildCtx,
-  CompilerCtx,
-  OutputTarget,
-  OutputTargetCustom,
-} from '@stencil/core/internal';
-import { parse, SelectorType, stringify } from 'css-what';
-import postcss from 'postcss';
-import postcssSafeParser from 'postcss-safe-parser';
-import postcssSelectorParser, {
-  type Pseudo,
-  type Root,
-  type Selector,
-  type Tag,
-} from 'postcss-selector-parser';
+import path from 'node:path';
 import ts from 'typescript';
 import {
   CustomSuffixHelper,
-  fileName,
-  relativePath,
+  suffixModuleFileName,
 } from './custom-suffix-utils.ts';
+import type {
+  BuildCtxLike,
+  CompilerFsLike as CompilerFs,
+  ConfigLike,
+  CustomOutputTarget,
+} from './stencil-types.ts';
 
-const targetObject = {
+const SET_TAG_TRANSFORMER = 'setTagTransformer';
+const INDEX_FILE = 'index.js';
+const LOADER_FILE = 'loader.js';
+
+const HEADER = 'custom-suffix-output-target';
+
+/** Whether Stencil keeps the tag transformer (v5 `compat`, v4 `extras`). */
+export function isTagTransformEnabled(config: ConfigLike): boolean {
+  // `compat` wins whenever it sets the flag (even to false); otherwise
+  // fall back to `extras`. Any truthy value (e.g. 'prod') counts as enabled.
+  return Boolean(
+    config.compat?.additionalTagTransformers ??
+      config.extras?.additionalTagTransformers,
+  );
+}
+
+/** v5 emits `standalone`, v4 emits `dist-custom-elements`. */
+export function stencilMajor(config: ConfigLike): 4 | 5 {
+  const types = (config.outputTargets ?? []).map((t) => String(t.type));
+  if (types.includes('standalone')) return 5;
+  if (types.includes('dist-custom-elements')) return 4;
+  return config.compat !== undefined ? 5 : 4;
+}
+
+function warn(buildCtx: BuildCtxLike, messageText: string): void {
+  report(buildCtx, 'warn', messageText);
+}
+
+function report(
+  buildCtx: BuildCtxLike,
+  level: 'warn' | 'error',
+  messageText: string,
+): void {
+  buildCtx.diagnostics.push({
+    level,
+    type: 'build',
+    header: HEADER,
+    messageText,
+    lines: [],
+  });
+}
+
+const targetObject: CustomOutputTarget = {
   type: 'custom',
-  name: 'custom-suffix-output-target',
-  generator: async (
-    _config: Config,
-    compilerCtx: CompilerCtx,
-    buildCtx: BuildCtx,
-  ) => {
-    if (!_config.extras?.tagNameTransform) return;
-
-    const { outputDir, configPath, typesPath } = new CustomSuffixHelper(
-      _config,
-    );
-
-    if (outputDir === undefined) return;
-
-    const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
-
-    for (const cmp of buildCtx.components) {
-      let filePath = `${outputDir}/${cmp.tagName}2.js`;
-      let originalContent = await compilerCtx.fs
-        .readFile(filePath)
-        .catch(() => undefined);
-
-      if (originalContent === undefined) {
-        filePath = `${outputDir}/${cmp.tagName}.js`;
-        originalContent = await compilerCtx.fs
-          .readFile(filePath)
-          .catch(() => undefined);
-      }
-
-      if (originalContent === undefined) {
-        continue;
-      }
-
-      const transformedContent = await applyTransformers(
-        filePath,
-        originalContent,
-        tagNames,
+  name: HEADER,
+  generator: async (config, compilerCtx, buildCtx) => {
+    if (config.extras?.tagNameTransform) {
+      warn(
+        buildCtx,
+        '`extras.tagNameTransform` is superseded by `additionalTagTransformers` and this output target since 3.0. Remove `extras.tagNameTransform`.',
       );
-
-      await compilerCtx.fs.writeFile(filePath, transformedContent);
     }
 
-    // Transform components.d.ts
-    const componentTypes = await compilerCtx.fs
-      .readFile(typesPath)
-      .catch(() => undefined);
-
-    if (componentTypes !== undefined) {
-      const transformed = transformDtsInterfaces(
-        typesPath,
-        componentTypes,
-        tagNames,
+    if (!isTagTransformEnabled(config)) {
+      const flag =
+        stencilMajor(config) === 5
+          ? 'compat.additionalTagTransformers'
+          : 'extras.additionalTagTransformers';
+      warn(
+        buildCtx,
+        `\`${flag}\` is not enabled, so tag names will not be suffixed.`,
       );
-      if (transformed !== componentTypes) {
-        await compilerCtx.fs.writeFile(typesPath, transformed);
-        buildCtx.debug?.(`Transformed declaration file: ${typesPath}`);
-      }
-    }
-
-    // Generate the custom suffix config file
-    if (fileName === undefined || typeof fileName !== 'string') {
-      buildCtx.debug('Custom suffix config file name is undefined');
       return;
     }
-    const configContent = JSON.stringify('');
 
-    await compilerCtx.fs.writeFile(configPath, configContent);
+    const { outputDirs, configPath, typesPath } = new CustomSuffixHelper(
+      config,
+    );
+    const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
+
+    let missingExport = false;
+    for (const outputDir of outputDirs) {
+      const result = await writeSuffixModule(
+        compilerCtx.fs,
+        buildCtx,
+        outputDir,
+        configPath,
+        tagNames,
+      );
+      if (result === 'missing-export') missingExport = true;
+    }
+    // The build is broken without setTagTransformer, so do not write
+    // shared output that would suggest it succeeded.
+    if (missingExport) return;
+
+    await transformComponentTypes(compilerCtx.fs, typesPath, tagNames);
+
+    await compilerCtx.fs.writeFile(configPath, JSON.stringify(''));
     buildCtx.debug('Generated custom suffix config file');
   },
-} satisfies OutputTargetCustom;
+};
 
-async function applyTransformers(
-  fileName: string,
-  content: string,
+/**
+ * Writes a module that registers a Stencil tag transformer appending the
+ * runtime suffix, and imports it from every entry so it runs before any
+ * component is defined or rendered.
+ */
+async function writeSuffixModule(
+  fs: CompilerFs,
+  buildCtx: BuildCtxLike,
+  outputDir: string,
+  configPath: string,
   tagNames: string[],
-): Promise<string> {
+): Promise<'missing-export' | undefined> {
+  const indexPath = path.join(outputDir, INDEX_FILE);
+  const indexContent = await readOptional(fs, indexPath);
+  if (indexContent === undefined) {
+    warn(buildCtx, `${indexPath} was not found, so it is not suffixed.`);
+    return undefined;
+  }
+
+  const runtimeImport = findRuntimeExport(indexContent, SET_TAG_TRANSFORMER);
+  if (runtimeImport === undefined) {
+    report(
+      buildCtx,
+      'error',
+      `\`${SET_TAG_TRANSFORMER}\` is not exported from ${indexPath}. On Stencil v4 add \`export { ${SET_TAG_TRANSFORMER} } from '@stencil/core';\` to src/index.ts.`,
+    );
+    return 'missing-export';
+  }
+
+  const suffixModule = createSuffixModule(
+    toImportPath(path.relative(outputDir, configPath)),
+    runtimeImport,
+    tagNames,
+  );
+  await fs.writeFile(path.join(outputDir, suffixModuleFileName), suffixModule);
+  await fs.writeFile(
+    path.join(outputDir, suffixModuleFileName.replace(/\.js$/, '.d.ts')),
+    suffixModuleTypes,
+  );
+
+  // When the runtime is declared inline in index.js, the suffix module
+  // imports from index.js, so prepending it there would create a cycle.
+  // The v5 standalone `loader.js` starts itself and transforms every tag,
+  // so it must import the suffix module first.
+  const entryFiles = [
+    ...(runtimeImport.inline ? [] : [INDEX_FILE]),
+    LOADER_FILE,
+    ...tagNames.map((tag) => `${tag}.js`),
+  ];
+  for (const entryFile of entryFiles) {
+    await prependSuffixImport(fs, path.join(outputDir, entryFile));
+  }
+  return undefined;
+}
+
+export function createSuffixModule(
+  configImportPath: string,
+  runtimeImport: RuntimeExport,
+  tagNames: string[],
+): string {
+  const binding =
+    runtimeImport.exportName === SET_TAG_TRANSFORMER
+      ? SET_TAG_TRANSFORMER
+      : `${runtimeImport.exportName} as ${SET_TAG_TRANSFORMER}`;
+  return [
+    `import suffix from ${JSON.stringify(configImportPath)} with { type: "json" };`,
+    `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
+    `const tagNames = new Set(${JSON.stringify(tagNames)});`,
+    'export const customSuffix = suffix;',
+    'export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);',
+    'if (suffix) {',
+    `  ${SET_TAG_TRANSFORMER}(transformCustomTag);`,
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** Types for the generated suffix module. */
+export const suffixModuleTypes = [
+  '/** The runtime tag suffix from `custom-suffix.json`, or an empty string. */',
+  'export declare const customSuffix: string;',
+  '/** Appends the runtime suffix to tag names of this library; other tags are returned unchanged. */',
+  'export declare const transformCustomTag: (tag: string) => string;',
+  '',
+].join('\n');
+
+async function prependSuffixImport(
+  fs: CompilerFs,
+  filePath: string,
+): Promise<void> {
+  const content = await readOptional(fs, filePath);
+  if (content === undefined) return;
+
+  const suffixImport = `import "./${suffixModuleFileName}";`;
+  // A banner or "use strict" may precede an earlier import.
+  if (content.split('\n').some((line) => line.trim() === suffixImport)) {
+    return;
+  }
+
+  await fs.writeFile(filePath, `${suffixImport}\n${content}`);
+}
+
+export interface RuntimeExport {
+  moduleSpecifier: string;
+  exportName: string;
+  /** The runtime is declared in index.js itself (v4, externalRuntime: false). */
+  inline?: boolean;
+}
+
+/**
+ * Resolves where `publicName` comes from in the generated `index.js`.
+ * Handles:
+ * - v5: `import { f as x } from "./chunk.js"; export { x as publicName };`
+ * - v4: `export { c as publicName } from "spec";`
+ * - v4 inline runtime: `function x() {}; export { x as publicName };`,
+ *   resolved to `./index.js` itself.
+ * Works on minified output, where runtime export names are mangled.
+ */
+export function findRuntimeExport(
+  indexContent: string,
+  publicName: string,
+): RuntimeExport | undefined {
   const sourceFile = ts.createSourceFile(
-    fileName,
-    content,
+    INDEX_FILE,
+    indexContent,
     ts.ScriptTarget.Latest,
   );
 
-  const transformer = (context: ts.TransformationContext) => {
-    return (rootNode: ts.SourceFile) => {
-      function visit(node: ts.Node): ts.Node {
-        let newNode: ts.Node = node;
+  for (const statement of sourceFile.statements) {
+    if (
+      !ts.isExportDeclaration(statement) ||
+      statement.isTypeOnly ||
+      !statement.exportClause ||
+      !ts.isNamedExports(statement.exportClause)
+    ) {
+      continue;
+    }
 
-        // Find all instances of `h('tagName')` and replace them with `h('tagName' + getCustomSuffix())`
-        if (
-          ts.isCallExpression(node) &&
-          ts.isIdentifier(node.expression) &&
-          node.expression.text === 'h'
-        ) {
-          const componentName = node.arguments[0];
-          if (
-            ts.isStringLiteral(componentName) &&
-            tagNames.some((tag) => componentName.text.startsWith(tag))
-          ) {
-            const customTagNameExpression = ts.factory.createBinaryExpression(
-              ts.factory.createStringLiteral(componentName.text),
-              ts.SyntaxKind.PlusToken,
-              ts.factory.createIdentifier('suffix'),
-            );
+    for (const specifier of statement.exportClause.elements) {
+      if (specifier.name.text !== publicName) continue;
+      const localName = (specifier.propertyName ?? specifier.name).text;
 
-            newNode = ts.factory.updateCallExpression(
-              node,
-              node.expression,
-              node.typeArguments,
-              [customTagNameExpression, ...node.arguments.slice(1)],
-            );
-          }
-        }
-
-        // Find all instances of query selectors targeting the tagname and add the custom suffix as a template literal
-        if (
-          ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression)
-        ) {
-          const SUFFIX_PLACEHOLDER = '__SUFFIX__';
-          const methodName = node.expression.name.text;
-
-          if (
-            (methodName === 'querySelector' ||
-              methodName === 'querySelectorAll' ||
-              methodName === 'createElement') &&
-            node.arguments.length > 0
-          ) {
-            const selectorArgument = node.arguments[0];
-
-            if (ts.isStringLiteral(selectorArgument)) {
-              const selectorText = selectorArgument.text;
-              const parsed = parse(selectorText);
-
-              let modified = false;
-
-              const reconstructed = parsed.map((subSelector) =>
-                subSelector.map((token) => {
-                  if (
-                    token.type === SelectorType.Tag &&
-                    tagNames.includes(token.name)
-                  ) {
-                    modified = true;
-                    return {
-                      ...token,
-                      name: `${token.name}${SUFFIX_PLACEHOLDER}`,
-                    };
-                  }
-                  return token;
-                }),
-              );
-
-              if (modified) {
-                const selectorWithPlaceholder = stringify(reconstructed); // e.g., "div > my-tag__SUFFIX__ + other-tag"
-                const parts = selectorWithPlaceholder.split(SUFFIX_PLACEHOLDER);
-
-                const templateHead = ts.factory.createTemplateHead(parts[0]);
-                const templateSpans = parts
-                  .slice(1)
-                  .map((part, index) =>
-                    ts.factory.createTemplateSpan(
-                      ts.factory.createIdentifier('suffix'),
-                      index === parts.length - 2
-                        ? ts.factory.createTemplateTail(part)
-                        : ts.factory.createTemplateMiddle(part),
-                    ),
-                  );
-
-                const templateExpression = ts.factory.createTemplateExpression(
-                  templateHead,
-                  templateSpans,
-                );
-
-                newNode = ts.factory.updateCallExpression(
-                  node,
-                  node.expression,
-                  node.typeArguments,
-                  [templateExpression, ...node.arguments.slice(1)],
-                );
-              }
-            }
-          }
-        }
-
-        // Handle cases like `if (elem.tagName === "MY-TAG")`
-        if (ts.isStringLiteral(node)) {
-          const tagName = node.text;
-          if (tagNames.some((tag) => tag.toUpperCase() === tagName)) {
-            const customTagNameExpression = ts.factory.createBinaryExpression(
-              node,
-              ts.SyntaxKind.PlusToken,
-              ts.factory.createCallExpression(
-                ts.factory.createPropertyAccessExpression(
-                  ts.factory.createIdentifier('suffix'),
-                  ts.factory.createIdentifier('toUpperCase'),
-                ),
-                undefined,
-                [],
-              ),
-            );
-
-            return customTagNameExpression;
-          }
-        }
-
-        // Find all instances of `customElements.get('tagName')` and replace them with `customElements.get('tagName' + getCustomSuffix())`
-        if (ts.isCallExpression(node)) {
-          const expression = node.expression;
-
-          if (
-            ts.isPropertyAccessExpression(expression) &&
-            (expression.name.text === 'get' ||
-              expression.name.text === 'define') &&
-            ts.isIdentifier(expression.expression) &&
-            expression.expression.text === 'customElements'
-          ) {
-            // Replace the tag name with tagName + suffix for both `tagName` and `transformTag(tagName)`
-            const [firstArg, ...restArgs] = node.arguments;
-
-            const tagIdent = firstArg ? tagNameFromArg(firstArg) : undefined;
-
-            if (tagIdent) {
-              const newArgument = ts.factory.createBinaryExpression(
-                tagIdent,
-                ts.SyntaxKind.PlusToken,
-                ts.factory.createIdentifier('suffix'),
-              );
-
-              return ts.factory.updateCallExpression(
-                node,
-                node.expression,
-                node.typeArguments,
-                [newArgument, ...restArgs],
-              );
-            }
-          }
-        }
-
-        return ts.visitEachChild(newNode, visit, context);
+      if (statement.moduleSpecifier !== undefined) {
+        if (!ts.isStringLiteral(statement.moduleSpecifier)) return undefined;
+        return {
+          moduleSpecifier: statement.moduleSpecifier.text,
+          exportName: localName,
+        };
       }
-      const newSourceFile = ts.factory.updateSourceFile(rootNode, [
-        configImport,
-        ...rootNode.statements,
-      ]);
-      return ts.visitNode(newSourceFile, visit) as ts.SourceFile;
-    };
-  };
 
-  const result = ts.transform(sourceFile, [transformer]);
-  const printer = ts.createPrinter();
-  const transformedCode = printer.printFile(result.transformed[0]);
-
-  // Process CSS asynchronously after the AST transformation
-  const processedCode = await processCSS(transformedCode, tagNames);
-  return processedCode;
+      return (
+        findImportOfLocal(sourceFile, localName) ?? {
+          moduleSpecifier: `./${INDEX_FILE}`,
+          exportName: publicName,
+          inline: true,
+        }
+      );
+    }
+  }
+  return undefined;
 }
 
-export async function processCSS(
-  code: string,
-  tagNames: string[],
-): Promise<string> {
-  // Matches both old Stencil (<4.43) and new Stencil (>=4.43) CSS emission:
-  //   Old: const fooCSS = "...";
-  //   New: const fooCSS = () => `...`;
-  const cssRegex =
-    /const\s+(\w+Css)\s*=\s*(?:(\(\)\s*=>\s*)`((?:\\.|[^`\\])*)`|"((?:\\.|[^"\\])*)")/g;
+function findImportOfLocal(
+  sourceFile: ts.SourceFile,
+  localName: string,
+): RuntimeExport | undefined {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    if (!ts.isStringLiteral(statement.moduleSpecifier)) continue;
 
-  let match: RegExpExecArray | null = cssRegex.exec(code);
+    const namedBindings = statement.importClause?.namedBindings;
+    if (!namedBindings || !ts.isNamedImports(namedBindings)) continue;
 
-  // Helper to add ${suffix} to a tag node if it matches and is not already suffixed
-  const maybeSuffixTag = (tag: Tag) => {
-    if (tagNames.includes(tag.value) && !tag.value.endsWith('${suffix}')) {
-      tag.value += '${suffix}';
+    for (const specifier of namedBindings.elements) {
+      if (specifier.name.text !== localName) continue;
+      return {
+        moduleSpecifier: statement.moduleSpecifier.text,
+        exportName: (specifier.propertyName ?? specifier.name).text,
+      };
     }
-  };
-
-  while (match !== null) {
-    const fullMatch = match[0];
-    const varName = match[1];
-    const isLazy = match[2] !== undefined;
-    const cssContent = (match[3] ?? match[4]) as string;
-    const result = await postcss([
-      (root: postcss.Root) => {
-        root.walkRules((rule) => {
-          rule.selectors = rule.selectors.map((sel) => {
-            const parsed = postcssSelectorParser().astSync(
-              sel,
-            ) as unknown as Root;
-
-            // Handle plain tag selectors (e.g., my-button, my-checkbox)
-            parsed.walkTags((tag) => {
-              maybeSuffixTag(tag);
-            });
-
-            // Handle tags inside :slotted(...) or ::slotted(...)
-            parsed.walkPseudos((pseudo: Pseudo) => {
-              if (pseudo.value === ':slotted' || pseudo.value === '::slotted') {
-                if (pseudo.nodes && pseudo.nodes.length > 0) {
-                  pseudo.nodes.forEach((n) => {
-                    const selNode = n as unknown as Selector;
-                    selNode.walkTags((tag) => {
-                      maybeSuffixTag(tag);
-                    });
-                  });
-                }
-              }
-            });
-
-            return parsed.toString();
-          });
-        });
-      },
-    ]).process(cssContent, { parser: postcssSafeParser, from: undefined });
-
-    const updatedInitializer = isLazy
-      ? `() => \`${result.css}\``
-      : `\`${result.css}\``;
-    code = code.replace(fullMatch, `const ${varName} = ${updatedInitializer}`);
-    match = cssRegex.exec(code);
   }
-  return code;
+  return undefined;
+}
+
+async function transformComponentTypes(
+  fs: CompilerFs,
+  typesPath: string,
+  tagNames: string[],
+): Promise<void> {
+  const componentTypes = await readOptional(fs, typesPath);
+  if (!componentTypes) return;
+
+  const transformed = transformDtsInterfaces(
+    typesPath,
+    componentTypes,
+    tagNames,
+  );
+  if (transformed !== componentTypes) {
+    await fs.writeFile(typesPath, transformed);
+  }
 }
 
 /**
@@ -353,11 +312,10 @@ export async function processCSS(
  * So instead of just:
  *   "stn-button": HTMLStnButtonElement;
  * we also get:
- *   [key: `stn-button${string}`]: HTMLStnButtonElement;
+ *   [key: `stn-button--${string}`]: HTMLStnButtonElement;
  *
  * Works across all interfaces in the file. Keeps the original RHS type intact.
  */
-
 function transformDtsInterfaces(
   fileName: string,
   content: string,
@@ -375,87 +333,19 @@ function transformDtsInterfaces(
     (context) => (root) => {
       const visit: ts.Visitor = (node) => {
         if (ts.isInterfaceDeclaration(node)) {
-          // Track existing index signatures of the form [key: `tag${string}`]
-          const existingIndexKeys = new Set<string>();
-          for (const m of node.members) {
-            if (!ts.isIndexSignatureDeclaration(m) || m.parameters.length === 0)
-              continue;
-            const p = m.parameters[0];
-            const t = p.type;
-            if (t && ts.isTemplateLiteralTypeNode(t)) {
-              const head = t.head.text; // literal head text (e.g., "stn-button")
-              const oneSpan =
-                t.templateSpans.length === 1 &&
-                t.templateSpans[0].type.kind === ts.SyntaxKind.StringKeyword &&
-                t.templateSpans[0].literal.text === '';
-              if (oneSpan) existingIndexKeys.add(head);
-            }
-          }
-
-          // Rebuild members: drop matching properties, enqueue index signatures to add
-          const newMembers: ts.TypeElement[] = [];
-          const indexPerTag = new Map<string, ts.TypeNode>(); // tag -> RHS type
-
-          for (const m of node.members) {
-            if (
-              ts.isPropertySignature(m) &&
-              m.name &&
-              ts.isStringLiteral(m.name)
-            ) {
-              const tag = m.name.text;
-              if (tagNames.includes(tag)) {
-                const rhs =
-                  m.type ??
-                  ts.factory.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword);
-                if (!existingIndexKeys.has(tag) && !indexPerTag.has(tag)) {
-                  indexPerTag.set(tag, rhs);
-                }
-                // Keep the original property
-                newMembers.push(m);
-                // Add the replacement index signature after it
-                const param = ts.factory.createParameterDeclaration(
-                  undefined,
-                  undefined,
-                  ts.factory.createIdentifier('key'),
-                  undefined,
-                  ts.factory.createTemplateLiteralType(
-                    ts.factory.createTemplateHead(`${tag}--`),
-                    [
-                      ts.factory.createTemplateLiteralTypeSpan(
-                        ts.factory.createKeywordTypeNode(
-                          ts.SyntaxKind.StringKeyword,
-                        ),
-                        ts.factory.createTemplateTail(''),
-                      ),
-                    ],
-                  ),
-                  undefined,
-                );
-                const indexSig = ts.factory.createIndexSignature(
-                  /*modifiers*/ undefined,
-                  /*parameters*/ [param],
-                  /*type*/ rhs,
-                );
-                newMembers.push(indexSig);
-                continue;
-              }
-            }
-            newMembers.push(m);
-          }
-
           return ts.factory.updateInterfaceDeclaration(
             node,
             node.modifiers,
             node.name,
             node.typeParameters,
             node.heritageClauses,
-            newMembers,
+            addSuffixIndexSignatures(node.members, tagNames),
           );
         }
         return ts.visitEachChild(node, visit, context);
       };
 
-      return ts.visitNode(root, visit) as ts.SourceFile;
+      return ts.visitNode(root, visit, ts.isSourceFile);
     };
 
   const result = ts.transform(sourceFile, [transformer]);
@@ -467,44 +357,84 @@ function transformDtsInterfaces(
   }
 }
 
-const configImport = ts.factory.createImportDeclaration(
-  undefined,
-  ts.factory.createImportClause(
-    false,
-    ts.factory.createIdentifier('suffix'),
-    undefined,
-  ),
-  ts.factory.createStringLiteral(relativePath + fileName),
-  ts.factory.createImportAttributes(
-    ts.factory.createNodeArray([
-      ts.factory.createImportAttribute(
-        ts.factory.createIdentifier('type'),
-        ts.factory.createStringLiteral('json'),
-      ),
-    ]),
-  ),
-);
+function addSuffixIndexSignatures(
+  members: ts.NodeArray<ts.TypeElement>,
+  tagNames: string[],
+): ts.TypeElement[] {
+  const existingIndexKeys = new Set(
+    members.flatMap((member) => {
+      const head = suffixIndexSignatureHead(member);
+      return head === undefined ? [] : [head];
+    }),
+  );
 
-function tagNameFromArg(arg: ts.Expression): ts.Identifier | undefined {
-  // Case 1: plain `tagName`
-  if (ts.isIdentifier(arg) && arg.text === 'tagName') {
-    return arg;
-  }
-  // Case 2: `transformTag(tagName)`
-  if (
-    ts.isCallExpression(arg) &&
-    ts.isIdentifier(arg.expression) &&
-    arg.expression.text === 'transformTag' &&
-    arg.arguments.length === 1 &&
-    ts.isIdentifier(arg.arguments[0]) &&
-    arg.arguments[0].text === 'tagName'
-  ) {
-    return arg.arguments[0] as ts.Identifier;
-  }
-  return undefined;
+  return members.flatMap((member) => {
+    if (
+      !ts.isPropertySignature(member) ||
+      !ts.isStringLiteral(member.name) ||
+      !tagNames.includes(member.name.text) ||
+      existingIndexKeys.has(`${member.name.text}--`)
+    ) {
+      return [member];
+    }
+
+    const type =
+      member.type ?? ts.factory.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword);
+    return [member, createSuffixIndexSignature(member.name.text, type)];
+  });
 }
-export const target = (): OutputTargetCustom => targetObject;
 
-export function customSuffixOutputTarget(): OutputTarget {
+function suffixIndexSignatureHead(member: ts.TypeElement): string | undefined {
+  if (!ts.isIndexSignatureDeclaration(member)) return undefined;
+
+  const type = member.parameters[0]?.type;
+  if (!type || !ts.isTemplateLiteralTypeNode(type)) return undefined;
+
+  const [span] = type.templateSpans;
+  const isStringSuffix =
+    type.templateSpans.length === 1 &&
+    span.type.kind === ts.SyntaxKind.StringKeyword &&
+    span.literal.text === '';
+  return isStringSuffix ? type.head.text : undefined;
+}
+
+function createSuffixIndexSignature(
+  tag: string,
+  type: ts.TypeNode,
+): ts.IndexSignatureDeclaration {
+  const parameter = ts.factory.createParameterDeclaration(
+    undefined,
+    undefined,
+    ts.factory.createIdentifier('key'),
+    undefined,
+    ts.factory.createTemplateLiteralType(
+      ts.factory.createTemplateHead(`${tag}--`),
+      [
+        ts.factory.createTemplateLiteralTypeSpan(
+          ts.factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+          ts.factory.createTemplateTail(''),
+        ),
+      ],
+    ),
+    undefined,
+  );
+  return ts.factory.createIndexSignature(undefined, [parameter], type);
+}
+
+async function readOptional(
+  fs: CompilerFs,
+  filePath: string,
+): Promise<string | undefined> {
+  return fs.readFile(filePath).catch(() => undefined);
+}
+
+function toImportPath(relativePath: string): string {
+  const posixPath = relativePath.split(path.sep).join('/');
+  return posixPath.startsWith('.') ? posixPath : `./${posixPath}`;
+}
+
+export const target = (): CustomOutputTarget => targetObject;
+
+export function customSuffixOutputTarget(): CustomOutputTarget {
   return target();
 }

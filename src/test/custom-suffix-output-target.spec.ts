@@ -1,65 +1,187 @@
-import { target } from '../custom-suffix-output-target';
-import { testData, typesTestData } from './custom-suffix-output-target.data';
+import path from 'node:path';
+import { findRuntimeExport } from '../custom-suffix-output-target';
+import {
+  standaloneTestData,
+  syntheticImportExportIndex,
+  typesTestData,
+} from './custom-suffix-output-target.data';
 import {
   mockSetup,
   TestComponentSetup,
 } from './custom-suffix-output-target.spec-utils.ts';
 
-describe('customSuffixOutputTarget', () => {
+const SUFFIX_IMPORT = 'import "./custom-suffix.js";';
+
+describe('customSuffixOutputTarget - tag transformer module', () => {
   const setup = new TestComponentSetup({
     tagName: 'my-component',
-    dependencies: ['my-button', 'my-checkbox', 'my-icon', 'my-spinner'],
-    outputPath: '/mock-output-dir',
+    dependencies: ['my-button'],
+    outputPath: '/mock/dist/components',
   });
 
   beforeEach(() => {
     mockSetup(setup);
   });
 
-  it('should process files in the output directory', async () => {
-    const outputTarget = target();
+  it('writes a module that sets a suffixing tag transformer', async () => {
+    await setup.runGenerator();
 
-    await outputTarget.generator(...setup.generatorParams);
-
-    expect(setup.compiler.fs.readFile).toHaveBeenCalledWith(setup.fullPath);
-    expect(setup.compiler.fs.writeFile).toHaveBeenCalledWith(
-      setup.fullPath,
-      expect.any(String),
-    );
-
-    const patchedContent = await setup.compiler.fs.readFile(setup.fullPath);
-    expect(patchedContent).toBe(testData.expectedOutput);
+    expect(
+      setup.fileSystem[setup.suffixModulePath],
+    ).toBe(`import suffix from "../custom-suffix.json" with { type: "json" };
+import { c as setTagTransformer } from "./runtime.js";
+const tagNames = new Set(["my-component","my-button"]);
+export const customSuffix = suffix;
+export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);
+if (suffix) {
+  setTagTransformer(transformCustomTag);
+}
+`);
   });
 
-  it('should patch CSS selectors when Stencil emits lazy () => `...` CSS initializers', async () => {
-    const lazyCssInput = testData.input.replace(
-      /const myComponentCss = "((?:\\.|[^"\\])*)";/,
-      (_, css) => `const myComponentCss = () => \`${css}\`;`,
+  it('writes types for the exported suffix and transformer', async () => {
+    await setup.runGenerator();
+
+    const types =
+      setup.fileSystem[setup.suffixModulePath.replace(/\.js$/, '.d.ts')];
+    expect(types).toContain('export declare const customSuffix: string;');
+    expect(types).toContain(
+      'export declare const transformCustomTag: (tag: string) => string;',
     );
-
-    setup.fileSystem[setup.fullPath] = lazyCssInput;
-
-    const outputTarget = target();
-    await outputTarget.generator(...setup.generatorParams);
-
-    const patchedContent = await setup.compiler.fs.readFile(setup.fullPath);
-
-    // CSS should be patched with suffix AND preserve the arrow function wrapper
-    expect(patchedContent).toContain(
-      'const myComponentCss = () => `my-button${suffix}{background-color:#007bff}my-checkbox${suffix}{border:1px solid #ccc}component{padding:10px}#component{display:block}.component{color:#333}::slotted(my-button${suffix}){font-weight:bold;}`',
-    );
-    // Verify it's NOT a bare template literal (no arrow function lost)
-    expect(patchedContent).not.toContain('const myComponentCss = `');
   });
 
-  it('should skip processing if tagNameTransform is not enabled', async () => {
-    if (setup.config.extras) {
-      setup.config.extras.tagNameTransform = false;
-      const outputTarget = target();
-      await outputTarget.generator(...setup.generatorParams);
+  it('imports the module from the index and component entries', async () => {
+    await setup.runGenerator();
 
-      expect(setup.compiler.fs.readFile).not.toHaveBeenCalled();
-    }
+    expect(setup.fileSystem[setup.indexPath]).toBe(
+      `${SUFFIX_IMPORT}\n${standaloneTestData.index}`,
+    );
+    expect(setup.fileSystem[setup.fullPath]).toBe(
+      `${SUFFIX_IMPORT}\n${standaloneTestData.component}`,
+    );
+  });
+
+  it('does not import the module twice when rebuilt', async () => {
+    await setup.runGenerator();
+    await setup.runGenerator();
+
+    expect(setup.fileSystem[setup.fullPath]).toBe(
+      `${SUFFIX_IMPORT}\n${standaloneTestData.component}`,
+    );
+  });
+
+  it('does not import the module twice behind a banner or "use strict"', async () => {
+    const existing = `/*! banner */\n"use strict";\n${SUFFIX_IMPORT}\n${standaloneTestData.component}`;
+    setup.fileSystem[setup.fullPath] = existing;
+
+    await setup.runGenerator();
+
+    expect(setup.fileSystem[setup.fullPath]).toBe(existing);
+  });
+
+  it('imports the module from loader.js when present', async () => {
+    const loaderPath = path.join(setup.outputPath, 'loader.js');
+    setup.fileSystem[loaderPath] = standaloneTestData.loader;
+
+    await setup.runGenerator();
+
+    expect(setup.fileSystem[loaderPath]).toBe(
+      `${SUFFIX_IMPORT}\n${standaloneTestData.loader}`,
+    );
+  });
+
+  it('does not warn or write loader.js when absent', async () => {
+    await setup.runGenerator();
+
+    expect(
+      setup.fileSystem[path.join(setup.outputPath, 'loader.js')],
+    ).toBeUndefined();
+    expect(setup.build.diagnostics).toEqual([]);
+  });
+
+  it('does not import the module from <tag>2.js chunks', async () => {
+    const chunkPath = path.join(setup.outputPath, 'my-button2.js');
+    setup.fileSystem[chunkPath] = 'export const x=1;';
+
+    await setup.runGenerator();
+
+    expect(setup.fileSystem[chunkPath]).toBe('export const x=1;');
+  });
+
+  it('warns and skips when index.js is missing', async () => {
+    (setup.compiler.fs.readFile as jest.Mock).mockImplementation(
+      async (filePath: string) => {
+        if (filePath === setup.indexPath) throw new Error('ENOENT');
+        return setup.fileSystem[filePath];
+      },
+    );
+
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        messageText: expect.stringContaining(setup.indexPath),
+      }),
+    ]);
+    expect(setup.fileSystem[setup.suffixModulePath]).toBeUndefined();
+  });
+
+  it('leaves Stencil output otherwise untouched', async () => {
+    await setup.runGenerator();
+
+    expect(setup.fileSystem[setup.fullPath]).not.toContain('+ suffix');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: literal minified output
+    expect(setup.fileSystem[setup.fullPath]).toContain('${t(`p-child`)}');
+  });
+
+  it('writes an empty suffix config next to the output', async () => {
+    await setup.runGenerator();
+
+    expect(setup.fileSystem['/mock/dist/custom-suffix.json']).toBe('""');
+  });
+
+  it('warns and skips when additionalTagTransformers is disabled', async () => {
+    setup.config.compat = { additionalTagTransformers: false };
+
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({ level: 'warn' }),
+    ]);
+    expect(setup.compiler.fs.writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('findRuntimeExport', () => {
+  it('resolves the runtime re-export from v5 standalone output', () => {
+    expect(
+      findRuntimeExport(standaloneTestData.index, 'setTagTransformer'),
+    ).toEqual({ moduleSpecifier: './runtime.js', exportName: 'c' });
+  });
+
+  it('resolves a synthetic import plus local export (readable)', () => {
+    expect(
+      findRuntimeExport(
+        syntheticImportExportIndex.readable,
+        'setTagTransformer',
+      ),
+    ).toEqual({ moduleSpecifier: './runtime.js', exportName: 'f' });
+  });
+
+  it('resolves a synthetic import plus local export (minified)', () => {
+    expect(
+      findRuntimeExport(
+        syntheticImportExportIndex.minified,
+        'setTagTransformer',
+      ),
+    ).toEqual({ moduleSpecifier: './runtime.js', exportName: 'f' });
+  });
+
+  it('returns undefined when the name is not exported', () => {
+    expect(
+      findRuntimeExport(standaloneTestData.index, 'notExported'),
+    ).toBeUndefined();
   });
 });
 
@@ -75,48 +197,20 @@ describe('customSuffixOutputTarget - components.d.ts transformation', () => {
   });
 
   it('should transform components.d.ts with suffixed interface entries', async () => {
-    const outputTarget = target();
+    await setup.runGenerator();
 
-    await outputTarget.generator(...setup.generatorParams);
-
-    // Check that the types file was read and written
-    expect(setup.compiler.fs.readFile).toHaveBeenCalledWith(setup.typesPath);
-    expect(setup.compiler.fs.writeFile).toHaveBeenCalledWith(
-      setup.typesPath,
-      expect.any(String),
-    );
-
-    // Verify the transformed content
     const transformedTypes = await setup.compiler.fs.readFile(setup.typesPath);
     expect(transformedTypes).toBe(typesTestData.expectedOutput);
   });
 
   it('should not write components.d.ts if file does not exist', async () => {
-    // Mock the readFile to return undefined for types file
-    setup.compiler.fs.readFile = jest.fn(
-      (filePath: string): Promise<string> => {
-        if (filePath === setup.typesPath) {
-          return Promise.resolve('');
-        }
-        if (filePath.endsWith('2.js')) {
-          return Promise.resolve('');
-        }
-        return Promise.resolve(testData.input);
-      },
-    );
+    setup.fileSystem[setup.typesPath] = '';
 
-    const outputTarget = target();
-    await outputTarget.generator(...setup.generatorParams);
+    await setup.runGenerator();
 
-    // Check that we tried to read the types file
-    expect(setup.compiler.fs.readFile).toHaveBeenCalledWith(setup.typesPath);
-
-    // Check that we didn't write the types file (since it doesn't exist)
-    const writeFileCalls = (setup.compiler.fs.writeFile as jest.Mock).mock
-      .calls;
-    const typesWriteCalls = writeFileCalls.filter(
-      (call) => call[0] === setup.typesPath,
-    );
+    const typesWriteCalls = (
+      setup.compiler.fs.writeFile as jest.Mock
+    ).mock.calls.filter((call) => call[0] === setup.typesPath);
     expect(typesWriteCalls.length).toBe(0);
   });
 });

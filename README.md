@@ -11,7 +11,11 @@
 - [🏗 Microfrontend Scenario](#-microfrontend-scenario)
 - [🔧 How It Works](#-how-it-works)
 - [📝 Example](#-example)
+- [✅ Supported Stencil Versions](#-supported-stencil-versions)
+- [📋 Requirements](#-requirements)
 - [📦 Installation](#-installation)
+- [🧹 sideEffects](#-sideeffects)
+- [⬆ Migrating from 2.x to 3.0](#-migrating-from-2x-to-30)
 - [⚡ Configuring the Suffix](#-configuring-the-suffix)
 - [🅰 Angular Wrapper Integration](#%F0%9F%85%B0-angular-wrapper-integration)
 - [🔃 Updating Tag Names](#-updating-tag-names)
@@ -71,69 +75,68 @@ flowchart TD
 
 ## 🔧 How It Works
 
+Stencil already routes every tag name through its runtime `transformTag()` when `additionalTagTransformers` is enabled (`compat.additionalTagTransformers` on v5, `extras.additionalTagTransformers` on v4): rendering (`h()`), custom element registration, `querySelector`/`closest` selectors, and tag selectors in component CSS. This output target only supplies the transformer.
+
 During build, the output target:
 
-- Reads the generated JS files in the Stencil `dist` folder (from `dist-custom-elements`).
-- Applies a TypeScript AST + PostCSS transformation:
-  - `h('my-tag') → h('my-tag' + suffix)`
-  - `customElements.get/define('my-tag') → 'my-tag' + suffix`
-  - `querySelector('my-tag') → querySelector('my-tag' + suffix)`
-  - Inline CSS selectors updated (`my-tag {}` → `my-tag${suffix} {}`)
-  - String comparisons like `elem.tagName === 'MY-TAG'` updated
-- Injects a `custom-suffix.json` file into `dist`, read at runtime.
+- Writes a `custom-suffix.js` module to every `standalone` (v5) or `dist-custom-elements` (v4) output directory. It reads the suffix from `custom-suffix.json` and calls Stencil's `setTagTransformer()`, appending the suffix to the library's own tag names only. It also exports `customSuffix` and `transformCustomTag` (typed in `custom-suffix.d.ts`), so framework wrappers with their own tag transformer (e.g. `@stencil/react-output-target`'s `setTagTransformer`) can reuse the same logic.
+- Imports that module from `index.js`, `loader.js` (Stencil v5 standalone, when present) and every component file (`<tag>.js`), so the transformer is set before any component is defined or rendered.
+- Adds `` [key: `my-tag--${string}`] `` index signatures to `components.d.ts`, so suffixed tags are typed.
+- Writes an empty `custom-suffix.json` next to the output, which `set-custom-suffix` overwrites in the consuming app.
+
+With several output targets (for example an unminified `dist/components` and a minified `dist/react-components` with `externalRuntime: false`), each directory gets its own `custom-suffix.js`, importing `setTagTransformer` from that directory's runtime. All of them read one shared `custom-suffix.json`, placed in the parent of the **first** `standalone`/`dist-custom-elements` directory (`dist/custom-suffix.json` for `dist/components`), which is where `set-custom-suffix` writes it. Each module imports it by its own relative path.
+
+Component source that compares tag names by hand (e.g. `el.tagName === 'MY-TAG'`) is not transformed. Compare against `transformTag('my-tag')` from `@stencil/core` instead.
 
 ---
 
 ## 📝 Example
 
 <details>
-<summary>Before transformation</summary>
+<summary>Generated <code>custom-suffix.js</code></summary>
 
-```ts
-customElements.define('my-button', MyButton);
-document.querySelector('my-button');
-h('my-button');
-const myCSS = `
-  my-button {
-    /* styles */
-  }
-`;
+```js
+import suffix from "../custom-suffix.json" with { type: "json" };
+import { f as setTagTransformer } from "./runtime.js";
+const tagNames = new Set(["my-button", "my-checkbox"]);
+export const customSuffix = suffix;
+export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);
+if (suffix) {
+  setTagTransformer(transformCustomTag);
+}
 ```
 </details>
 
 <details>
-<summary>After transformation</summary>
+<summary>Component output</summary>
 
-```ts
-import suffix from "../custom-suffix.json";
-
-customElements.define('my-button' + suffix, MyButton);
-document.querySelector(`my-button${suffix}`);
-h('my-button' + suffix);
-const myCSS = `
-  my-button${suffix} {
-    /* styles */
-  }
-`;
-```
-</details>
-
-<details>
-<summary>At runtime (if suffix = "--checkout")</summary>
-
-```ts
-customElements.define('my-button--checkout', MyButton);
-document.querySelector('my-button--checkout');
-h('my-button--checkout');
-const myCSS = `
-  my-button--checkout {
-    /* styles */
-  }
-`;
+```js
+import "./custom-suffix.js";
+// ...unchanged Stencil output, e.g.
+customElements.define(transformTag("my-button"), MyButton);
+const myCss = () => `${transformTag("my-checkbox")} { /* styles */ }`;
 ```
 </details>
 
 ---
+
+## ✅ Supported Stencil Versions
+
+| Stencil | Supported range | Tag transformer flag | Output target |
+|---|---|---|---|
+| v4 | `>=4.39.0 <5` | `extras.additionalTagTransformers` | `dist-custom-elements` |
+| v5 | `>=5.0.0-rc.23` | `compat.additionalTagTransformers` | `standalone` |
+
+The peer dependency range is `@stencil/core: >=4.39.0 <5 || >=5.0.0-rc.23 <6`. Earlier v5 betas/rcs are not supported.
+
+---
+
+## 📋 Requirements
+
+- Node.js >= 18.20 or >= 20.10.
+- A bundler that supports JSON import attributes (`import x from "./custom-suffix.json" with { type: "json" }`): webpack >= 5.90, esbuild >= 0.19.7, current Vite/Rollup.
+- TypeScript >= 5.3 if you type-check the generated output.
+- Jest consumers need ESM support or a transform that handles import attributes.
 
 ## 📦 Installation
 
@@ -143,6 +146,8 @@ Install as a dependency (If you're not relying on the `set-custom-suffix` script
 npm install stencil-custom-suffix-output-target
 ```
 
+### Stencil v5
+
 Add it to your **stencil.config.ts**:
 
 ```ts
@@ -150,19 +155,79 @@ import { Config } from '@stencil/core';
 import { customSuffixOutputTarget } from 'stencil-custom-suffix-output-target';
 
 export const config: Config = {
-  extras: {
-    // Enable tag name transformation (required)
-    tagNameTransform: true,
+  compat: {
+    // Enable tag name transformation
+    additionalTagTransformers: true,
   },
   outputTargets: [
-    { 
-      type: 'dist-custom-elements',
-      minify: false, // required from Stencil v3.40.0 onwards
+    {
+      type: 'standalone',
+      minify: false,
     },
     customSuffixOutputTarget(),
   ],
 };
 ```
+
+### Stencil v4
+
+```ts
+import { Config } from '@stencil/core';
+import { customSuffixOutputTarget } from 'stencil-custom-suffix-output-target';
+
+export const config: Config = {
+  extras: {
+    // Enable tag name transformation
+    additionalTagTransformers: true,
+  },
+  outputTargets: [
+    {
+      type: 'dist-custom-elements',
+      dir: 'dist/components',
+    },
+    customSuffixOutputTarget(),
+  ],
+};
+```
+
+**Required on v4:** export `setTagTransformer` from your library's public entry, `src/index.ts`:
+
+```ts
+// src/index.ts
+export { setTagTransformer } from '@stencil/core';
+```
+
+Without this, Stencil v4 does not export `setTagTransformer` from `index.js`. With `externalRuntime: false` the transformer is tree-shaken out entirely. The build then fails with an error that names this missing export.
+
+> **Inline runtime caveat (v4, `externalRuntime: false` with the default `customElementsExportBehavior`):** Stencil declares the runtime inline in `index.js`. `custom-suffix.js` then imports `setTagTransformer` from `./index.js`, and `index.js` itself does **not** import `custom-suffix.js` (that would create an import cycle that resets the transformer). The suffix is applied once any component file (`<tag>.js`) is loaded. If your consumers only import from `index.js` and never load a component file, import `custom-suffix.js` yourself (e.g. `import '@your-org/your-library/components/custom-suffix.js'`) before defining components, or use `customElementsExportBehavior: 'single-export-module'`, where the runtime lives in a separate chunk.
+
+---
+
+## 🧹 sideEffects
+
+`custom-suffix.js` works by side effect: importing it calls `setTagTransformer()`. If your library's `package.json` declares `sideEffects`, list the generated module for every output directory, or bundlers may drop the import:
+
+```json
+{
+  "sideEffects": [
+    "./dist/components/custom-suffix.js",
+    "./dist/react-components/custom-suffix.js"
+  ]
+}
+```
+
+---
+
+## ⬆ Migrating from 2.x to 3.0
+
+3.0 replaces build-time tag rewriting with Stencil's runtime tag transformer (`setTagTransformer`).
+
+1. **Remove `extras.tagNameTransform`.** The output target warns while it is still set.
+2. **Enable `additionalTagTransformers`:** `extras.additionalTagTransformers: true` on v4, `compat.additionalTagTransformers: true` on v5. If it isn't enabled, the target warns and generates nothing.
+3. **v4 only:** add `export { setTagTransformer } from '@stencil/core';` to `src/index.ts` (see [Stencil v4](#stencil-v4)).
+4. **New file `<dir>/custom-suffix.js`** (plus `custom-suffix.d.ts`) is generated in each output directory. If you use `sideEffects`, add an entry for each (see [sideEffects](#-sideeffects)).
+5. **`set-custom-suffix` is unchanged.** Keep the same `postinstall` script; it still writes `dist/custom-suffix.json`.
+6. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23 <6` (now a peer dependency).
 
 ---
 
@@ -225,11 +290,16 @@ After configuring the suffix (and running the angular patch if applicable), you 
 
 ## ❗ Limitations
 
-- Only transforms **`dist/components` output** (from `dist-custom-elements`).
+- Only transforms **`standalone`** (v5) and **`dist-custom-elements`** (v4) output targets (not `loader-bundle` / `dist`).
+- Requires `compat.additionalTagTransformers: true` (v5) or `extras.additionalTagTransformers: true` (v4).
+- On v4, requires `export { setTagTransformer } from '@stencil/core';` in `src/index.ts`.
 - All packages need to be in the same node_modules tree.
 - Requires consumer apps to manage and update `custom-suffix.json`.  
+- `set-custom-suffix` writes `dist/custom-suffix.json`, while the target places it one level above the first `standalone`/`dist-custom-elements` output dir. Keep that dir directly under `dist/` (e.g. `dist/components`).
+- Every build rewrites `custom-suffix.json` to `""`. In watch mode, re-run `set-custom-suffix` after rebuilds.
 - Multiple apps must use **different suffixes** to avoid conflicts.
 - Multiple versions of the same library in one app is not supported.
+- On Stencil v4 with `externalRuntime: true`, libraries using this target that share one `@stencil/core/internal/client` instance (same app bundle, or microfrontends sharing `@stencil/core` via Module Federation/import maps) share one tag transformer: the last-loaded library's transformer wins. Separately bundled microfrontends, Stencil v5, and `externalRuntime: false` are unaffected.
 - Requres manual updating of all places where tag names from the component library are used in the consuming app (e.g. in Angular templates, or `querySelector` calls).
 
 ---
@@ -243,7 +313,7 @@ Then you’re back to name collisions. Each app must choose a unique suffix.
 No, the suffix is resolved at build time and read once at runtime.  
 
 **Q: Can I use this without Angular?**  
-Yes — it works with plain web components or other frameworks as long as you manage `custom-suffix.json` and consume the components from the `dist-custom-elements` output target (in the `dist/components` folder).
+Yes — it works with plain web components or other frameworks as long as you manage `custom-suffix.json` and consume the components from the `standalone` (v5) or `dist-custom-elements` (v4) output target (e.g. the `dist/components` folder).
 
 **Q: What if I forget to set a suffix?**  
 If no suffix is set, the default tag names will be used, which may cause conflicts if multiple versions are loaded together, but it will not break the build as long as the tag names in your source corresponds with the suffix.

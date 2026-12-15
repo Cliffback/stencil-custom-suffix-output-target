@@ -1,24 +1,51 @@
 import path from 'node:path';
-import type { FsWriteResults } from '@stencil/core/compiler/sys/in-memory-fs';
-import type * as d from '@stencil/core/internal';
+import { target } from '../custom-suffix-output-target';
+import type { ConfigLike, CustomOutputTarget } from '../stencil-types.ts';
 import {
-  mockBuildCtx,
-  mockCompilerCtx,
-  mockComponentMeta,
-  mockModule,
-  mockValidatedConfig,
-} from '@stencil/core/testing';
-import { testData, typesTestData } from './custom-suffix-output-target.data.ts';
+  standaloneTestData,
+  typesTestData,
+} from './custom-suffix-output-target.data.ts';
+
+type ValidatedConfig = ConfigLike;
+type JsonDocs = unknown;
+
+interface TestComponent {
+  tagName: string;
+}
+
+interface TestCompilerContext {
+  fs: {
+    readFile: (filePath: string) => Promise<string | undefined>;
+    writeFile: (filePath: string, content: string) => Promise<unknown>;
+  };
+}
+
+interface TestBuildContext {
+  components: TestComponent[];
+  debug: jest.Mock;
+  diagnostics: unknown[];
+}
+
+function invokeGenerator(
+  generator: CustomOutputTarget['generator'],
+  config: ValidatedConfig,
+  compiler: TestCompilerContext,
+  build: TestBuildContext,
+  docs: JsonDocs,
+) {
+  // @ts-expect-error The mock readFile may resolve undefined.
+  return generator(config, compiler, build, docs);
+}
 
 export class TestComponentSetup {
   tagName: string;
   dependencies: string[];
   outputPath: string;
-  config: d.ValidatedConfig;
-  compiler: d.CompilerCtx;
-  build: d.BuildCtx;
-  fileSystem: d.CompilerSystem;
-  docs: d.JsonDocs;
+  config: ValidatedConfig;
+  compiler: TestCompilerContext;
+  build: TestBuildContext;
+  fileSystem: Record<string, string>;
+  docs: JsonDocs;
 
   constructor({
     tagName,
@@ -31,20 +58,29 @@ export class TestComponentSetup {
   }
 
   get fullPath(): string {
-    return `${this.outputPath}/${this.tagName}.js`;
+    return path.join(this.outputPath, `${this.tagName}.js`);
+  }
+
+  get indexPath(): string {
+    return path.join(this.outputPath, 'index.js');
+  }
+
+  get suffixModulePath(): string {
+    return path.join(this.outputPath, 'custom-suffix.js');
   }
 
   get typesPath(): string {
     return path.join(this.outputPath, '../', 'types/components.d.ts');
   }
 
-  get generatorParams(): [
-    d.ValidatedConfig,
-    d.CompilerCtx,
-    d.BuildCtx,
-    d.JsonDocs,
-  ] {
-    return [this.config, this.compiler, this.build, this.docs];
+  async runGenerator() {
+    return invokeGenerator(
+      target().generator,
+      this.config,
+      this.compiler,
+      this.build,
+      this.docs,
+    );
   }
 }
 
@@ -63,53 +99,31 @@ export const mockSetup = (setup: TestComponentSetup) => {
     },
     typeLibrary: {},
   };
-  setup.config = mockValidatedConfig({
-    extras: { tagNameTransform: true },
-    outputTargets: [{ type: 'dist-custom-elements', dir: setup.outputPath }],
-  });
+  setup.config = {
+    compat: { additionalTagTransformers: true },
+    outputTargets: [{ type: 'standalone', dir: setup.outputPath }],
+  } as ValidatedConfig;
 
-  setup.fileSystem = setup.config.sys;
-
-  setup.compiler = mockCompilerCtx(setup.config);
-
+  // Seeded rather than a readFile fallback so tests can delete it.
+  setup.fileSystem = { [setup.indexPath]: standaloneTestData.index };
   setup.compiler = {
-    ...setup.compiler,
     fs: {
-      ...setup.compiler.fs,
-      readFile: jest.fn((filePath: string) => {
-        if (filePath.endsWith('2.js')) {
-          return Promise.resolve(undefined);
-        }
-        if (filePath === setup.typesPath) {
-          return Promise.resolve(
-            setup.fileSystem[filePath] ?? typesTestData.input,
-          );
-        }
-        return Promise.resolve(setup.fileSystem[filePath] ?? testData.input);
+      readFile: jest.fn(async (filePath: string) => {
+        if (filePath in setup.fileSystem) return setup.fileSystem[filePath];
+        if (filePath === setup.typesPath) return typesTestData.input;
+        if (filePath === setup.fullPath) return standaloneTestData.component;
+        throw new Error(`ENOENT: ${filePath}`);
       }),
-      writeFile: jest.fn((filePath: string, content: string) => {
+      writeFile: jest.fn(async (filePath: string, content: string) => {
         setup.fileSystem[filePath] = content;
-        return Promise.resolve({} as FsWriteResults);
       }),
     },
   };
-
-  setup.compiler.moduleMap.set(
-    'test',
-    mockModule({
-      cmps: [
-        mockComponentMeta({
-          tagName: setup.tagName,
-          dependencies: setup.dependencies,
-        }),
-      ],
-    }),
-  );
-  setup.build = mockBuildCtx(setup.config, setup.compiler);
   setup.build = {
-    ...setup.build,
-    components: [setup.tagName, ...setup.dependencies].map((tagName) =>
-      mockComponentMeta({ tagName: tagName }),
-    ),
+    components: [setup.tagName, ...setup.dependencies].map((tagName) => ({
+      tagName,
+    })),
+    debug: jest.fn(),
+    diagnostics: [],
   };
 };
