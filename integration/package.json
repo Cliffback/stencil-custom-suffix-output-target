@@ -1,0 +1,8 @@
+{
+  "name": "integration",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}
