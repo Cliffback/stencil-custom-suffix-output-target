@@ -10,6 +10,20 @@ import type {
   ConfigLike,
   CustomOutputTarget,
 } from './stencil-types.ts';
+import {
+  findUntransformedTagLiterals,
+  formatTagLiteralWarning,
+  type ScannedFile,
+} from './tag-literal-check.ts';
+
+export interface CustomSuffixOutputTargetOptions {
+  /**
+   * Warn about tag name literals in the built output that do not go
+   * through `transformTag`, such as `el.tagName === 'MY-TAG'`.
+   * @default true
+   */
+  checkTagLiterals?: boolean;
+}
 
 const SET_TAG_TRANSFORMER = 'setTagTransformer';
 const INDEX_FILE = 'index.js';
@@ -53,7 +67,9 @@ function report(
   });
 }
 
-const targetObject: CustomOutputTarget = {
+const createTarget = (
+  options: CustomSuffixOutputTargetOptions = {},
+): CustomOutputTarget => ({
   type: 'custom',
   name: HEADER,
   generator: async (config, compilerCtx, buildCtx) => {
@@ -91,6 +107,15 @@ const targetObject: CustomOutputTarget = {
         tagNames,
       );
       if (result === 'missing-export') missingExport = true;
+      if (options.checkTagLiterals !== false) {
+        await checkTagLiterals(
+          compilerCtx.fs,
+          buildCtx,
+          outputDir,
+          tagNames,
+          config.rootDir,
+        );
+      }
     }
     // The build is broken without setTagTransformer, so do not write
     // shared output that would suggest it succeeded.
@@ -101,7 +126,63 @@ const targetObject: CustomOutputTarget = {
     await compilerCtx.fs.writeFile(configPath, JSON.stringify(''));
     buildCtx.debug('Generated custom suffix config file');
   },
-};
+});
+
+/** Files Stencil generates that legitimately hold raw tag names. */
+const UNSCANNED_FILES = new Set([suffixModuleFileName, LOADER_FILE]);
+
+/**
+ * Lists the files of `outputDir`. Stencil's fs `readdir` reads the disk by
+ * default; files of the current build may still be in memory only, so both
+ * are merged. Without `readdir`, falls back to the known entry files.
+ */
+async function listFiles(
+  fs: CompilerFs,
+  outputDir: string,
+  tagNames: string[],
+): Promise<string[]> {
+  const { readdir } = fs;
+  if (!readdir) {
+    return [INDEX_FILE, ...tagNames.map((tag) => `${tag}.js`)].map((file) =>
+      path.join(outputDir, file),
+    );
+  }
+  const listings = await Promise.all(
+    [{}, { inMemoryOnly: true }].map((opts) =>
+      readdir.call(fs, outputDir, opts).catch(() => []),
+    ),
+  );
+  const filePaths = new Set<string>();
+  for (const item of listings.flat()) {
+    if (item.isFile) filePaths.add(path.normalize(item.absPath));
+  }
+  return [...filePaths].sort();
+}
+
+async function checkTagLiterals(
+  fs: CompilerFs,
+  buildCtx: BuildCtxLike,
+  outputDir: string,
+  tagNames: string[],
+  rootDir: string | undefined,
+): Promise<void> {
+  const filePaths = await listFiles(fs, outputDir, tagNames);
+
+  const files: ScannedFile[] = [];
+  for (const filePath of filePaths) {
+    const name = path.basename(filePath);
+    if (!name.endsWith('.js') || UNSCANNED_FILES.has(name)) continue;
+    const content = await readOptional(fs, filePath);
+    if (content !== undefined) files.push({ filePath, content });
+  }
+
+  for (const finding of findUntransformedTagLiterals(files, tagNames)) {
+    const filePath = rootDir
+      ? path.relative(rootDir, finding.filePath)
+      : finding.filePath;
+    warn(buildCtx, formatTagLiteralWarning({ ...finding, filePath }));
+  }
+}
 
 /**
  * Writes a module that registers a Stencil tag transformer appending the
@@ -172,7 +253,13 @@ export function createSuffixModule(
     `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
     `const tagNames = new Set(${JSON.stringify(tagNames)});`,
     'export const customSuffix = suffix;',
-    'export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);',
+    'export const transformCustomTag = (tag) => {',
+    '  if (!suffix) return tag;',
+    '  const lower = String(tag).toLowerCase();',
+    '  return tagNames.has(lower) ? lower + suffix : tag;',
+    '};',
+    'export const tagName = transformCustomTag;',
+    'export const isTag = (el, tag) => !!el && el.nodeType === 1 && el.localName === transformCustomTag(String(tag).toLowerCase());',
     'if (suffix) {',
     `  ${SET_TAG_TRANSFORMER}(transformCustomTag);`,
     '}',
@@ -184,8 +271,15 @@ export function createSuffixModule(
 export const suffixModuleTypes = [
   '/** The runtime tag suffix from `custom-suffix.json`, or an empty string. */',
   'export declare const customSuffix: string;',
-  '/** Appends the runtime suffix to tag names of this library; other tags are returned unchanged. */',
+  '/** Appends the runtime suffix to tag names of this library (matched case-insensitively, returned lowercase); other tags are returned unchanged. */',
   'export declare const transformCustomTag: (tag: string) => string;',
+  '/** Alias of `transformCustomTag`: the tag name as defined at runtime, e.g. for `matches`. */',
+  'export declare const tagName: (tag: string) => string;',
+  '/**',
+  ' * Whether `el` is an element of this (possibly suffixed) tag. Use instead of',
+  " * `el.tagName === 'MY-TAG'`. `tag` is the unsuffixed name, in any case.",
+  ' */',
+  'export declare const isTag: (el: unknown, tag: string) => el is Element;',
   '',
 ].join('\n');
 
@@ -433,8 +527,12 @@ function toImportPath(relativePath: string): string {
   return posixPath.startsWith('.') ? posixPath : `./${posixPath}`;
 }
 
-export const target = (): CustomOutputTarget => targetObject;
+export const target = (
+  options?: CustomSuffixOutputTargetOptions,
+): CustomOutputTarget => createTarget(options);
 
-export function customSuffixOutputTarget(): CustomOutputTarget {
-  return target();
+export function customSuffixOutputTarget(
+  options?: CustomSuffixOutputTargetOptions,
+): CustomOutputTarget {
+  return target(options);
 }

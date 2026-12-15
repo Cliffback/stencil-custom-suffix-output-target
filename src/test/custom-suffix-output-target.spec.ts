@@ -12,6 +12,29 @@ import {
 
 const SUFFIX_IMPORT = 'import "./custom-suffix.js";';
 
+interface SuffixModuleExports {
+  transformCustomTag: (tag: string) => string;
+  tagName: (tag: string) => string;
+  isTag: (el: unknown, tag: string) => boolean;
+}
+
+/** Runs the generated module with its imports replaced by stubs. */
+function evaluateSuffixModule(
+  source: string,
+  suffix: string,
+): SuffixModuleExports {
+  const body = source
+    .split('\n')
+    .filter((line) => !line.startsWith('import '))
+    .join('\n')
+    .replace(/^export const /gm, 'const ');
+  return new Function(
+    'suffix',
+    'setTagTransformer',
+    `${body}\nreturn { transformCustomTag, tagName, isTag };`,
+  )(suffix, () => {}) as SuffixModuleExports;
+}
+
 describe('customSuffixOutputTarget - tag transformer module', () => {
   const setup = new TestComponentSetup({
     tagName: 'my-component',
@@ -32,7 +55,13 @@ describe('customSuffixOutputTarget - tag transformer module', () => {
 import { c as setTagTransformer } from "./runtime.js";
 const tagNames = new Set(["my-component","my-button"]);
 export const customSuffix = suffix;
-export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);
+export const transformCustomTag = (tag) => {
+  if (!suffix) return tag;
+  const lower = String(tag).toLowerCase();
+  return tagNames.has(lower) ? lower + suffix : tag;
+};
+export const tagName = transformCustomTag;
+export const isTag = (el, tag) => !!el && el.nodeType === 1 && el.localName === transformCustomTag(String(tag).toLowerCase());
 if (suffix) {
   setTagTransformer(transformCustomTag);
 }
@@ -48,6 +77,136 @@ if (suffix) {
     expect(types).toContain(
       'export declare const transformCustomTag: (tag: string) => string;',
     );
+  });
+
+  it('exports isTag and tagName types', async () => {
+    await setup.runGenerator();
+
+    const types =
+      setup.fileSystem[setup.suffixModulePath.replace(/\.js$/, '.d.ts')];
+    expect(types).toContain(
+      'export declare const tagName: (tag: string) => string;',
+    );
+    expect(types).toContain(
+      'export declare const isTag: (el: unknown, tag: string) => el is Element;',
+    );
+  });
+
+  it('transformCustomTag suffixes library tags in any case and leaves other tags untouched', async () => {
+    await setup.runGenerator();
+    const source = setup.fileSystem[setup.suffixModulePath];
+
+    const { transformCustomTag } = evaluateSuffixModule(source, '--v2');
+    expect(transformCustomTag('MY-BUTTON')).toBe('my-button--v2');
+    expect(transformCustomTag('foreignObject')).toBe('foreignObject');
+    expect(transformCustomTag('DIV')).toBe('DIV');
+
+    const unsuffixed = evaluateSuffixModule(source, '').transformCustomTag;
+    expect(unsuffixed('MY-BUTTON')).toBe('MY-BUTTON');
+    expect(unsuffixed('foreignObject')).toBe('foreignObject');
+  });
+
+  it('exports an isTag that compares against the suffixed tag', async () => {
+    await setup.runGenerator();
+
+    const { isTag, tagName } = evaluateSuffixModule(
+      setup.fileSystem[setup.suffixModulePath],
+      '--v2',
+    );
+    const el = (localName: string) => ({ nodeType: 1, localName });
+    expect(tagName('my-button')).toBe('my-button--v2');
+    expect(tagName('MY-BUTTON')).toBe('my-button--v2');
+    expect(tagName('other-tag')).toBe('other-tag');
+    expect(tagName('DIV')).toBe('DIV');
+    expect(tagName('foreignObject')).toBe('foreignObject');
+    expect(isTag(el('my-button--v2'), 'my-button')).toBe(true);
+    expect(isTag(el('my-button--v2'), 'MY-BUTTON')).toBe(true);
+    expect(isTag(el('my-button'), 'my-button')).toBe(false);
+    expect(isTag(el('other-tag'), 'other-tag')).toBe(true);
+    expect(
+      isTag({ nodeType: 3, localName: 'my-button--v2' }, 'my-button'),
+    ).toBe(false);
+    expect(isTag(null, 'my-button')).toBe(false);
+    expect(
+      evaluateSuffixModule(setup.fileSystem[setup.suffixModulePath], '').isTag(
+        el('my-button'),
+        'my-button',
+      ),
+    ).toBe(true);
+  });
+
+  it('warns once per file about tag literals not passed through transformTag', async () => {
+    setup.fileSystem[setup.fullPath] =
+      `${standaloneTestData.component}\nexport const f=(e)=>e.tagName==="MY-BUTTON"||e.matches("my-button");`;
+
+    await setup.runGenerator();
+
+    const warnings = (setup.build.diagnostics as { messageText: string }[])
+      .map((d) => d.messageText)
+      .filter((m) => m.includes('transformTag'));
+    expect(warnings).toEqual([
+      `${setup.fullPath}: tag name literals 'MY-BUTTON', 'my-button' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-button') from @stencil/core, or isTag(el, 'my-button') from custom-suffix.js outside component source.`,
+    ]);
+  });
+
+  it('prints the warning path relative to rootDir', async () => {
+    setup.config.rootDir = '/mock';
+    setup.fileSystem[setup.fullPath] =
+      `${standaloneTestData.component}\nexport const f=(e)=>e.tagName==="MY-BUTTON";`;
+
+    await setup.runGenerator();
+
+    const messages = (setup.build.diagnostics as { messageText: string }[]).map(
+      (d) => d.messageText,
+    );
+    expect(messages).toEqual([
+      expect.stringMatching(
+        /^dist\/components\/my-component\.js: tag name literal 'MY-BUTTON'/,
+      ),
+    ]);
+  });
+
+  it('does not warn about tag literals in clean output', async () => {
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).toEqual([]);
+  });
+
+  it('does not check tag literals with checkTagLiterals: false', async () => {
+    setup.fileSystem[setup.fullPath] =
+      `${standaloneTestData.component}\nexport const f=(e)=>e.tagName==="MY-BUTTON";`;
+
+    await setup.runGenerator({ checkTagLiterals: false });
+
+    expect(setup.build.diagnostics).toEqual([]);
+  });
+
+  it('scans every .js file from readdir except custom-suffix.js and loader.js', async () => {
+    const dir = setup.outputPath;
+    const bad = 'export const f=(e)=>e.localName==="my-button";';
+    Object.assign(setup.fileSystem, {
+      [path.join(dir, 'chunk.js')]: bad,
+      [path.join(dir, 'loader.js')]: bad,
+      [path.join(dir, 'notes.txt')]: bad,
+    });
+    const fs = setup.compiler.fs as typeof setup.compiler.fs & {
+      readdir: (d: string) => Promise<{ absPath: string; isFile: boolean }[]>;
+    };
+    fs.readdir = async (d: string) =>
+      Object.keys(setup.fileSystem)
+        .filter((f) => path.dirname(f) === d)
+        .map((absPath) => ({ absPath, isFile: true }));
+
+    await setup.runGenerator();
+
+    const messages = (setup.build.diagnostics as { messageText: string }[]).map(
+      (d) => d.messageText,
+    );
+    expect(messages).toEqual([
+      expect.stringContaining(
+        `${path.join(dir, 'chunk.js')}: tag name literal 'my-button'`,
+      ),
+    ]);
   });
 
   it('imports the module from the index and component entries', async () => {

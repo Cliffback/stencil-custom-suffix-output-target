@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { target } from '../custom-suffix-output-target';
+import type { CustomSuffixOutputTargetOptions } from '../custom-suffix-output-target.ts';
 import type { ConfigLike, CustomOutputTarget } from '../stencil-types.ts';
 import {
   standaloneTestData,
@@ -73,9 +74,9 @@ export class TestComponentSetup {
     return path.join(this.outputPath, '../', 'types/components.d.ts');
   }
 
-  async runGenerator() {
+  async runGenerator(options?: CustomSuffixOutputTargetOptions) {
     return invokeGenerator(
-      target().generator,
+      target(options).generator,
       this.config,
       this.compiler,
       this.build,

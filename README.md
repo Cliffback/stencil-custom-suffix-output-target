@@ -86,7 +86,24 @@ During build, the output target:
 
 With several output targets (for example an unminified `dist/components` and a minified `dist/react-components` with `externalRuntime: false`), each directory gets its own `custom-suffix.js`, importing `setTagTransformer` from that directory's runtime. All of them read one shared `custom-suffix.json`, placed in the parent of the **first** `standalone`/`dist-custom-elements` directory (`dist/custom-suffix.json` for `dist/components`), which is where `set-custom-suffix` writes it. Each module imports it by its own relative path.
 
-Component source that compares tag names by hand (e.g. `el.tagName === 'MY-TAG'`) is not transformed. Compare against `transformTag('my-tag')` from `@stencil/core` instead.
+### Tag literal check
+
+Hand-written tag comparisons in component source are not suffixed; see [Hand-written tag comparisons](#hand-written-tag-comparisons) for the affected patterns and how to fix them in component source.
+
+Outside component source (framework wrappers, app code importing the built library), use the helpers exported by the generated `custom-suffix.js`, typed in `custom-suffix.d.ts`:
+
+- `isTag(el, tag)`: `true` when `el` is an element whose `localName` equals the (suffixed) tag. `tag` is the unsuffixed name, in any case. Tags of other libraries are compared unchanged.
+- `tagName(tag)`: the tag as defined at runtime; an alias of `transformCustomTag`. Library tags match in any case and come back lowercase with the suffix; other tags are returned unchanged.
+
+After each build, the output target scans the `.js` files of every output directory (except `custom-suffix.js` and `loader.js`) for string literals equal to one of the library's own tag names, in lowercase or UPPERCASE, and emits one warning per file. The path is relative to the Stencil `rootDir`:
+
+```
+[ WARN ] dist/components/my-tag.js: tag name literal 'MY-OTHER' is not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-other') from @stencil/core, or isTag(el, 'my-other') from custom-suffix.js outside component source.
+```
+
+Ignored, because Stencil handles them: arguments to Stencil runtime functions (`transformTag(...)`, `h(...)`, under any minified name), the component meta tuple passed to `proxyCustomElement`, and the generated `['my-tag', ...].forEach(...)` block of `defineCustomElement`. Not detected: tag names built at runtime (`'MY-' + name`), mixed case (`'My-Tag'`), tags inside longer strings (`'my-tag > a'`, `'my-tag, div'`) and tags of other libraries. The check prefers no false positives over catching everything.
+
+Turn it off with `customSuffixOutputTarget({ checkTagLiterals: false })`.
 
 ---
 
@@ -100,7 +117,13 @@ import suffix from "../custom-suffix.json" with { type: "json" };
 import { f as setTagTransformer } from "./runtime.js";
 const tagNames = new Set(["my-button", "my-checkbox"]);
 export const customSuffix = suffix;
-export const transformCustomTag = (tag) => (suffix && tagNames.has(tag) ? tag + suffix : tag);
+export const transformCustomTag = (tag) => {
+  if (!suffix) return tag;
+  const lower = String(tag).toLowerCase();
+  return tagNames.has(lower) ? lower + suffix : tag;
+};
+export const tagName = transformCustomTag;
+export const isTag = (el, tag) => !!el && el.nodeType === 1 && el.localName === transformCustomTag(String(tag).toLowerCase());
 if (suffix) {
   setTagTransformer(transformCustomTag);
 }
@@ -227,7 +250,8 @@ Without this, Stencil v4 does not export `setTagTransformer` from `index.js`. Wi
 3. **v4 only:** add `export { setTagTransformer } from '@stencil/core';` to `src/index.ts` (see [Stencil v4](#stencil-v4)).
 4. **New file `<dir>/custom-suffix.js`** (plus `custom-suffix.d.ts`) is generated in each output directory. If you use `sideEffects`, add an entry for each (see [sideEffects](#-sideeffects)).
 5. **`set-custom-suffix` is unchanged.** Keep the same `postinstall` script; it still writes `dist/custom-suffix.json`.
-6. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23 <6` (now a peer dependency).
+6. **Check hand-written tag comparisons** (see [Hand-written tag comparisons](#hand-written-tag-comparisons)). They are no longer rewritten and fail once a suffix is set. The build warns about them (see [Tag literal check](#tag-literal-check)). Disable the warning with `customSuffixOutputTarget({ checkTagLiterals: false })`.
+7. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23 <6` (now a peer dependency).
 
 ---
 

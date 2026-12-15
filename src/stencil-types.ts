@@ -10,6 +10,7 @@ export interface OutputTargetLike {
 }
 
 export interface ConfigLike {
+  rootDir?: string;
   outputTargets?: readonly OutputTargetLike[];
   /** Stencil v5. */
   compat?: { additionalTagTransformers?: unknown };
@@ -34,6 +35,11 @@ export interface BuildCtxLike {
 export interface CompilerFsLike {
   readFile: (filePath: string) => Promise<string>;
   writeFile: (filePath: string, content: string) => Promise<unknown>;
+  /** Present on Stencil's in-memory fs (v4 and v5). */
+  readdir?: (
+    dirPath: string,
+    opts?: { inMemoryOnly?: boolean },
+  ) => Promise<readonly { absPath: string; isFile: boolean }[]>;
 }
 
 export interface CompilerCtxLike {
