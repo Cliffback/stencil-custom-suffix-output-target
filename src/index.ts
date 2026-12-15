@@ -1,1 +1,4 @@
-export { customSuffixOutputTarget } from './custom-suffix-output-target.ts';
+export {
+  type CustomSuffixOutputTargetOptions,
+  customSuffixOutputTarget,
+} from './custom-suffix-output-target.ts';
