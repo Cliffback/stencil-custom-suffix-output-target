@@ -10,6 +10,7 @@
 - [❓ Why](#-why)
 - [🏗 Microfrontend Scenario](#-microfrontend-scenario)
 - [🔧 How It Works](#-how-it-works)
+- [🤔 Why Not Just Use `setTagTransformer` Directly?](#-why-not-just-use-settagtransformer-directly)
 - [📝 Example](#-example)
 - [✅ Supported Stencil Versions](#-supported-stencil-versions)
 - [📋 Requirements](#-requirements)
@@ -104,6 +105,24 @@ After each build, the output target scans the `.js` files of every output direct
 Ignored, because Stencil handles them: arguments to Stencil runtime functions (`transformTag(...)`, `h(...)`, under any minified name), the component meta tuple passed to `proxyCustomElement`, and the generated `['my-tag', ...].forEach(...)` block of `defineCustomElement`. Not detected: tag names built at runtime (`'MY-' + name`), mixed case (`'My-Tag'`), tags inside longer strings (`'my-tag > a'`, `'my-tag, div'`) and tags of other libraries. The check prefers no false positives over catching everything.
 
 Turn it off with `customSuffixOutputTarget({ checkTagLiterals: false })`.
+
+---
+
+## 🤔 Why Not Just Use `setTagTransformer` Directly?
+
+Stencil 4.39+ and 5 provide the hook, `setTagTransformer()`. This package supplies everything around it that a library shipped to several microfrontends needs:
+
+| Need | Without this package | With it |
+| --- | --- | --- |
+| Suffix chosen by the consuming app, after install | Rebuild the library per app, or every consumer calls `setTagTransformer` before any component loads | The app runs `set-custom-suffix --set myapp --target @your-org/your-library`; the library isn't rebuilt |
+| Transformer set before any component is defined | Every entry (`index.js`, each component file, v5 `loader.js`) must import the setup first, otherwise elements register unsuffixed | An import is added to every entry automatically |
+| Finding `setTagTransformer` in the build output | Mangled name that moves between versions and modes (external runtime, inline, chunks, `runtime.js`) | Resolved per output directory, on v4 and v5 |
+| Only your own tags suffixed | A naive `tag => tag + suffix` also renames other libraries' elements | Limited to the tags this library defines |
+| Angular wrappers | Selectors are fixed at compile time; the runtime transformer can't reach them | `--angular` / `--angular-dir` patches wrapper selectors to match |
+| TypeScript | `querySelector('my-button--app')` and JSX are untyped | `components.d.ts` gets `` `my-button--${string}` `` index signatures |
+| Knowing the real tag name in app code | Reimplement the logic | `customSuffix` and `transformCustomTag` exported from `custom-suffix.js` |
+| Configuration mistakes | Tags silently left unsuffixed | Build warning when `additionalTagTransformers` is off; build error with the exact fix when v4 tree-shakes `setTagTransformer` |
+| Stencil v4 → v5 | Different flags, output targets and runtime layout | Same output target config on both |
 
 ---
 
@@ -325,6 +344,28 @@ After configuring the suffix (and running the angular patch if applicable), you 
 - Multiple versions of the same library in one app is not supported.
 - On Stencil v4 with `externalRuntime: true`, libraries using this target that share one `@stencil/core/internal/client` instance (same app bundle, or microfrontends sharing `@stencil/core` via Module Federation/import maps) share one tag transformer: the last-loaded library's transformer wins. Separately bundled microfrontends, Stencil v5, and `externalRuntime: false` are unaffected.
 - Requres manual updating of all places where tag names from the component library are used in the consuming app (e.g. in Angular templates, or `querySelector` calls).
+
+### Hand-written tag comparisons
+
+Since 3.0, only code routed through Stencil's `transformTag` gets the suffix. Inside your library, these patterns still use the unsuffixed name:
+
+- `tagName` / `nodeName` / `localName` comparisons
+- `.matches('my-tag')`
+- tag checks on `event.composedPath()`
+- `querySelector` in code Stencil doesn't transform
+- hand-written `customElements.get()` / `customElements.whenDefined()`
+- tag selectors in global CSS
+- tests asserting literal tag names
+
+Unaffected: JSX / `h()`, component CSS, `this.el.querySelector()` / `this.el.closest()`, and component registration.
+
+These fail silently, and only when a suffix is set. Run component tests or Storybook with a suffix set (e.g. `set-custom-suffix --set test --target-dir .`) to catch them. The fix is to compare against the transformed name:
+
+```ts
+import { transformTag } from '@stencil/core';
+
+if (el.tagName.toLowerCase() === transformTag('my-tag')) { /* ... */ }
+```
 
 ---
 
