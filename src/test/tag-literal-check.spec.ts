@@ -157,6 +157,107 @@ describe('findUntransformedTagLiterals - patterns', () => {
   });
 });
 
+/**
+ * Shapes from the SDS v4 dist-custom-elements build (stn-* renamed to the
+ * test tags): class maps, and class/slot name/id values in h() props.
+ */
+describe('findUntransformedTagLiterals - render props (SDS shapes)', () => {
+  const sdsComponent = (render: string, extra: string) =>
+    `import { proxyCustomElement, HTMLElement, h, Host } from '@stencil/core/internal/client';
+const PChild = proxyCustomElement(class PChild extends HTMLElement {
+    render() { ${render} }
+    ${extra}
+}, [769, "p-child"]);
+export { PChild as P };`;
+
+  it.each([
+    [
+      'class-map key',
+      `const classes = { 'p-child': true, 'size-small': this.size === 'small' };
+        return h(Host, { key: 'a1', class: classes });`,
+      '',
+    ],
+    [
+      'class value',
+      `return h(Host, { key: 'a1' }, h("dialog", { key: 'a2', popover: "manual", class: "p-child" }));`,
+      '',
+    ],
+    [
+      'slot name value',
+      `return h("slot", { key: 'a3', onSlotchange: this.onChange, name: "p-parent" });`,
+      '',
+    ],
+    [
+      'id value',
+      `return h("div", { key: 'a4', id: "p-child", popover: "manual" });`,
+      '',
+    ],
+    [
+      'conditional class value',
+      `return h("div", { key: 'a5', class: this.open ? "p-child" : "p-parent" });`,
+      '',
+    ],
+    [
+      'object key outside h()',
+      `return h("div", { key: 'a6', class: this.c });`,
+      `get c() { return { "p-child": true, ['P-PARENT']: false }; }`,
+    ],
+  ])('ignores a %s', (_name, render, extra) => {
+    expect(scan(sdsComponent(render, extra))).toEqual([]);
+  });
+
+  it.each([
+    [
+      'tagName comparison next to a class map',
+      `const classes = { 'p-child': this.el.tagName === 'P-PARENT' };
+        return h(Host, { key: 'a1', class: classes });`,
+      ['P-PARENT'],
+    ],
+    [
+      'comparison inside a prop value',
+      `return h("div", { key: 'a2', hidden: this.el.localName === "p-parent" });`,
+      ['p-parent'],
+    ],
+    [
+      'value in a nested object of the props',
+      `return h("div", { key: 'a3', style: { x: "p-parent" } });`,
+      ['p-parent'],
+    ],
+    [
+      'createElement options',
+      `document.createElement('div', { is: 'p-parent' }); return null;`,
+      ['p-parent'],
+    ],
+    [
+      'property value outside h()',
+      `const o = { tag: 'p-parent' }; return h("div", { key: 'a4' });`,
+      ['p-parent'],
+    ],
+    [
+      'element access',
+      `return h("div", { key: 'a5', class: this.map['p-parent'] });`,
+      ['p-parent'],
+    ],
+    [
+      'argument to a user helper',
+      `const inside = this.isEventInsideTag(event, 'p-parent'); return h("div", { key: 'a6' });`,
+      ['p-parent'],
+    ],
+  ])('still reports a %s', (_name, render, literals) => {
+    expect(scan(sdsComponent(render, ''))).toEqual([
+      { filePath: `${DIR}/file0.js`, literals },
+    ]);
+  });
+
+  it('ignores prop values only for the Stencil runtime h()', () => {
+    expect(
+      scan(
+        `const h = (t, p) => p; export const x = h("div", { id: "p-child" });`,
+      ),
+    ).toEqual([{ filePath: `${DIR}/file0.js`, literals: ['p-child'] }]);
+  });
+});
+
 describe('formatTagLiteralWarning', () => {
   it('names the literals and suggests the lowercase tag', () => {
     expect(
@@ -165,7 +266,7 @@ describe('formatTagLiteralWarning', () => {
         literals: ['P-CHILD', 'p-bad'],
       }),
     ).toBe(
-      "dist/a/p-bad.js: tag name literals 'P-CHILD', 'p-bad' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('p-child') from @stencil/core, or isTag(el, 'p-child') from custom-suffix.js outside component source.",
+      "dist/a/p-bad.js: tag name literals 'P-CHILD', 'p-bad' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('p-child') from @stencil/core, or isTag(el, 'p-child') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('p-child') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.",
     );
   });
 });

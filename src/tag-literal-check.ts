@@ -150,7 +150,7 @@ export function formatTagLiteralWarning(finding: TagLiteralFinding): string {
   const noun =
     finding.literals.length === 1 ? 'tag name literal' : 'tag name literals';
   const verb = finding.literals.length === 1 ? 'is' : 'are';
-  return `${finding.filePath}: ${noun} ${quoted} ${verb} not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('${example}') from @stencil/core, or isTag(el, '${example}') from custom-suffix.js outside component source.`;
+  return `${finding.filePath}: ${noun} ${quoted} ${verb} not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('${example}') from @stencil/core, or isTag(el, '${example}') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('${example}') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.`;
 }
 
 type TagLiteral = ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;
@@ -176,7 +176,13 @@ function isHandledByStencil(
   if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) {
     return true;
   }
+  // Object keys name properties, e.g. class maps `{ 'my-tag': true }`;
+  // they are never compared against an element's tag.
+  if (isPropertyName(literal)) return true;
   if (isRuntimeCallArgument(literal, runtimeLocals)) return true;
+  // Values in the 2nd argument of a runtime call, e.g. render props:
+  // h(x, { class: "my-tag", id: "my-tag" }).
+  if (isRenderPropValue(literal, runtimeLocals)) return true;
   // Meta tuple: proxyCustomElement(class {}, [1, "tag", ...]).
   if (
     ts.isArrayLiteralExpression(parent) &&
@@ -203,6 +209,67 @@ function isRuntimeCallArgument(
   return (
     ts.isCallExpression(call) &&
     call.arguments.includes(node) &&
+    ts.isIdentifier(call.expression) &&
+    runtimeLocals.has(call.expression.text)
+  );
+}
+
+function isPropertyName(literal: TagLiteral): boolean {
+  // `{ ['my-tag']: x }` names the property just like `{ 'my-tag': x }`.
+  const name = ts.isComputedPropertyName(literal.parent)
+    ? literal.parent
+    : literal;
+  const parent = name.parent;
+  return (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent)) &&
+    parent.name === name
+  );
+}
+
+/**
+ * A string value of a property of the 2nd argument (the props object of
+ * `h()`) of any runtime call, possibly behind `?:`, `||`, `&&`, `??` or parentheses.
+ */
+function isRenderPropValue(
+  literal: TagLiteral,
+  runtimeLocals: Set<string>,
+): boolean {
+  let node: ts.Node = literal;
+  for (;;) {
+    const parent = node.parent;
+    if (ts.isParenthesizedExpression(parent)) {
+      node = parent;
+    } else if (
+      ts.isConditionalExpression(parent) &&
+      parent.condition !== node
+    ) {
+      node = parent;
+    } else if (
+      ts.isBinaryExpression(parent) &&
+      [
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.AmpersandAmpersandToken,
+        ts.SyntaxKind.QuestionQuestionToken,
+      ].includes(parent.operatorToken.kind)
+    ) {
+      node = parent;
+    } else {
+      break;
+    }
+  }
+  const prop = node.parent;
+  if (!ts.isPropertyAssignment(prop) || prop.initializer !== node) {
+    return false;
+  }
+  const props = prop.parent;
+  const call = props.parent;
+  return (
+    ts.isCallExpression(call) &&
+    call.arguments[1] === props &&
     ts.isIdentifier(call.expression) &&
     runtimeLocals.has(call.expression.text)
   );

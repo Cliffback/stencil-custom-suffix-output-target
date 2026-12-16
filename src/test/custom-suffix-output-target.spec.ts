@@ -145,7 +145,7 @@ if (suffix) {
       .map((d) => d.messageText)
       .filter((m) => m.includes('transformTag'));
     expect(warnings).toEqual([
-      `${setup.fullPath}: tag name literals 'MY-BUTTON', 'my-button' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-button') from @stencil/core, or isTag(el, 'my-button') from custom-suffix.js outside component source.`,
+      `${setup.fullPath}: tag name literals 'MY-BUTTON', 'my-button' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-button') from @stencil/core, or isTag(el, 'my-button') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('my-button') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.`,
     ]);
   });
 
