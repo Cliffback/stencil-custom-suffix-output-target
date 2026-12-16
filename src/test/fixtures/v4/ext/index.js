@@ -1,0 +1,1 @@
+export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions,setTagTransformer}from"@stencil/core/internal/client";

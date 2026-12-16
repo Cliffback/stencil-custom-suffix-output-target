@@ -21,9 +21,14 @@ describe('findRuntimeExport - Stencil v4', () => {
   });
 
   it('resolves a re-export from a runtime chunk', () => {
+    // The chunk name is a content hash; take it from the captured fixture.
+    const chunk = /from"(\.\/p-[\w-]+\.js)"/.exec(
+      v4Index.singleExportChunk,
+    )?.[1];
+    expect(chunk).toBeDefined();
     expect(
       findRuntimeExport(v4Index.singleExportChunk, 'setTagTransformer'),
-    ).toEqual({ moduleSpecifier: './p-BuGLDOrk.js', exportName: 'c' });
+    ).toEqual({ moduleSpecifier: chunk, exportName: 'c' });
   });
 
   it('resolves an inline runtime to index.js', () => {

@@ -44,7 +44,7 @@ describe('customSuffixOutputTarget - multiple standalone outputs', () => {
       'import { c as setTagTransformer } from "./runtime.js";',
     );
     expect(setup.fileSystem[chunked('custom-suffix.js')]).toContain(
-      'import { c as setTagTransformer } from "./p-runtime.js";',
+      'import { c as setTagTransformer } from "./runtime.js";',
     );
   });
 

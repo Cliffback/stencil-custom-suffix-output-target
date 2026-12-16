@@ -1,0 +1,1 @@
+import{P as s,d as o}from"./p-CwRk9Rqs.js";const p=s,r=o;export{p as PChild,r as defineCustomElement}

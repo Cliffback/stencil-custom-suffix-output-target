@@ -1,0 +1,1 @@
+import{n as e,t}from"./p-child2.js";const n=t,r=e;export{n as PChild,r as defineCustomElement};

@@ -1,15 +1,29 @@
-// Captured from Stencil 5.0.0-rc.23 standalone output.
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Runtime/loader fixtures are raw Stencil output captured from the probe
+// projects by `npm run fixtures:capture` (integration/capture-fixtures.mjs).
+// Do not edit src/test/fixtures by hand; re-run the capture instead.
+const fixturesDir = path.join(__dirname, 'fixtures');
+export const readFixture = (file: string): string =>
+  fs.readFileSync(path.join(fixturesDir, file), 'utf8');
+
+/** Removes `part` from `content` and fails loudly if it isn't there. */
+function strip(content: string, part: string): string {
+  if (!content.includes(part)) {
+    throw new Error(`Fixture no longer contains ${JSON.stringify(part)}`);
+  }
+  return content.replace(part, '');
+}
+
+// Stencil 5.0.0-rc.23 `standalone` output (dist/a, not minified).
+const v5Index = readFixture('v5/a/index.js');
 export const standaloneTestData = {
-  index:
-    'export{a as setNonce,o as setPlatformOptions,s as setRegistry,c as setTagTransformer,l as transformTag}from"./runtime.js";',
-  component:
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: captured minified output
-    'import{i as e,l as t,n,r,t as i}from"./runtime.js";import{n as a}from"./p-child2.js";const o=e(class extends i{constructor(e){super(),e!==!1&&this.__registerHost(),this.__attachShadow()}render(){return r(`p-child`,{key:`0`})}static get style(){return`${t(`p-child`)}{color:red}`}},[1,`p-parent`]);',
+  index: v5Index,
+  component: readFixture('v5/a/p-parent.js'),
   /** `index` with the setTagTransformer export stripped. */
-  missingSetTagTransformer:
-    'export{a as setNonce,o as setPlatformOptions,s as setRegistry,l as transformTag}from"./runtime.js";',
-  loader:
-    'import{a as e,c as t,l as n,n as r,o as i,s as a}from"./runtime.js";let f=!1;function p(){f||(f=!0,r(n))}function m(){f=!1}p();export{e as setNonce,i as setPlatformOptions,a as setRegistry,t as setTagTransformer,p as start,m as stop,n as transformTag};',
+  missingSetTagTransformer: strip(v5Index, 'c as setTagTransformer,'),
+  loader: readFixture('v5/a/loader.js'),
 };
 
 // Synthetic (not captured from Stencil): runtime imported into index.js and
@@ -135,25 +149,22 @@ declare module "@stencil/core" {
 `,
 };
 
+// Stencil 5.0.0-rc.23 `standalone` output with `minify: true` (dist/b).
 export const chunkedStandaloneTestData = {
-  index:
-    'export{a as setNonce,c as setTagTransformer,l as transformTag}from"./p-runtime.js";',
-  component: `export{M as MyComponent,d as defineCustomElement}from"./p-a1b2c3.js";`,
-  dependency: `export{d as defineCustomElement}from"./p-d4e5f6.js";`,
+  index: readFixture('v5/b/index.js'),
+  component: readFixture('v5/b/p-parent.js'),
+  dependency: readFixture('v5/b/p-child.js'),
 };
 
-// Captured from Stencil 4.45 dist-custom-elements with
-// `export { setTagTransformer } from '@stencil/core';` in src/index.ts.
+// Stencil 4.45 `dist-custom-elements` output with
+// `export { setTagTransformer } from '@stencil/core';` in src/index.ts:
+// externalRuntime true (ext), false (inl) and single-export-module (single).
+const v4External = readFixture('v4/ext/index.js');
 export const v4TestData = {
-  externalRuntime:
-    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions,setTagTransformer,transformTag}from"@stencil/core/internal/client";',
-  singleExportChunk:
-    'export{g as getAssetPath,r as render,s as setAssetPath,a as setNonce,b as setPlatformOptions,c as setTagTransformer,t as transformTag}from"./p-BuGLDOrk.js";export{PChild,defineCustomElement as defineCustomElementPChild}from"./p-child.js";',
-  inline:
-    'var B=void 0;function J(e){B=e}function G(e){return B?B(e):e}export{J as setTagTransformer,G as transformTag};',
+  externalRuntime: v4External,
+  singleExportChunk: readFixture('v4/single/index.js'),
+  inline: readFixture('v4/inl/index.js'),
   // Component entry; shared code lives in a chunk or the external runtime.
-  component:
-    'import{t as transformTag,p as proxyCustomElement,h}from"./p-BuGLDOrk.js";const PParent=proxyCustomElement(class extends HTMLElement{render(){return h("my-button")}},[1,"my-component"]);export{PParent as MyComponent};',
-  missing:
-    'export{getAssetPath,render,setAssetPath,setNonce,setPlatformOptions}from"@stencil/core/internal/client";',
+  component: readFixture('v4/ext/p-parent.js'),
+  missing: strip(v4External, ',setTagTransformer'),
 };

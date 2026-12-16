@@ -1,0 +1,1 @@
+export{a as setNonce,o as setPlatformOptions,s as setRegistry,c as setTagTransformer,l as transformTag}from"./runtime.js";
