@@ -1,6 +1,6 @@
 import path from 'node:path';
 import ts from 'typescript';
-import { SUFFIX_JS, tagNamesLine } from './constants.ts';
+import { SUFFIX_JS, suffixLine, tagNamesLine } from './constants.ts';
 import { getSuffixPaths } from './custom-suffix-utils.ts';
 import type {
   BuildCtxLike,
@@ -99,7 +99,6 @@ const createTarget = (
         compilerCtx.fs,
         buildCtx,
         outputDir,
-        configPath,
         tagNames,
       );
       if (result === 'missing-export') missingExport = true;
@@ -119,6 +118,8 @@ const createTarget = (
 
     await transformComponentTypes(compilerCtx.fs, typesPath, tagNames);
 
+    // Kept for backwards compatibility within 3.x: the CLI finds packages by
+    // it, and consumers may read it. The modules no longer import it.
     await compilerCtx.fs.writeFile(configPath, JSON.stringify(''));
     buildCtx.debug('Generated custom suffix config file');
   },
@@ -189,7 +190,6 @@ async function writeSuffixModule(
   fs: CompilerFs,
   buildCtx: BuildCtxLike,
   outputDir: string,
-  configPath: string,
   tagNames: string[],
 ): Promise<'missing-export' | undefined> {
   const indexPath = path.join(outputDir, INDEX_FILE);
@@ -209,11 +209,7 @@ async function writeSuffixModule(
     return 'missing-export';
   }
 
-  const suffixModule = createSuffixModule(
-    toImportPath(path.relative(outputDir, configPath)),
-    runtimeImport,
-    tagNames,
-  );
+  const suffixModule = createSuffixModule(runtimeImport, tagNames);
   await fs.writeFile(path.join(outputDir, SUFFIX_JS), suffixModule);
   await fs.writeFile(
     path.join(outputDir, SUFFIX_JS.replace(/\.js$/, '.d.ts')),
@@ -236,7 +232,6 @@ async function writeSuffixModule(
 }
 
 export function createSuffixModule(
-  configImportPath: string,
   runtimeImport: RuntimeExport,
   tagNames: string[],
 ): string {
@@ -245,8 +240,8 @@ export function createSuffixModule(
       ? SET_TAG_TRANSFORMER
       : `${runtimeImport.exportName} as ${SET_TAG_TRANSFORMER}`;
   return [
-    `import suffix from ${JSON.stringify(configImportPath)} with { type: "json" };`,
     `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
+    suffixLine(''),
     tagNamesLine(tagNames),
     'export const customSuffix = suffix;',
     'export const transformCustomTag = (tag) => {',
@@ -265,7 +260,7 @@ export function createSuffixModule(
 
 /** Types for the generated suffix module. */
 export const suffixModuleTypes = [
-  '/** The runtime tag suffix from `custom-suffix.json`, or an empty string. */',
+  '/** The runtime tag suffix set by `set-custom-suffix`, or an empty string. */',
   'export declare const customSuffix: string;',
   '/** Appends the runtime suffix to tag names of this library (matched case-insensitively, returned lowercase); other tags are returned unchanged. */',
   'export declare const transformCustomTag: (tag: string) => string;',
@@ -516,11 +511,6 @@ async function readOptional(
   filePath: string,
 ): Promise<string | undefined> {
   return fs.readFile(filePath).catch(() => undefined);
-}
-
-function toImportPath(relativePath: string): string {
-  const posixPath = relativePath.split(path.sep).join('/');
-  return posixPath.startsWith('.') ? posixPath : `./${posixPath}`;
 }
 
 export const target = (

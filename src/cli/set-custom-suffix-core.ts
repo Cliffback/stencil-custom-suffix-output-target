@@ -4,10 +4,13 @@ import ts from 'typescript';
 import yargs from 'yargs';
 import {
   DEFAULT_DIST_DIR,
+  LEGACY_JSON_IMPORT_PATTERN,
   SUFFIX_JS,
   SUFFIX_JSON,
+  SUFFIX_LINE_PATTERN,
   SUFFIX_PREFIX,
   SUFFIX_VALUE_PATTERN,
+  suffixLine,
   TAG_NAMES_PATTERN,
 } from '../constants.ts';
 
@@ -124,6 +127,25 @@ export function parseTagNames(sources: readonly string[]): string[] {
     }
   }
   return [...tags];
+}
+
+/**
+ * Rewrites the suffix literal of a `custom-suffix.js` module. Returns
+ * `undefined` for a 3.0.0 module that imports `custom-suffix.json` (that file
+ * carries the suffix), and throws for a module in neither format.
+ */
+export function setModuleSuffix(
+  src: string,
+  suffix: string,
+  filePath: string,
+): string | undefined {
+  if (SUFFIX_LINE_PATTERN.test(src)) {
+    return src.replace(SUFFIX_LINE_PATTERN, () => suffixLine(suffix));
+  }
+  if (LEGACY_JSON_IMPORT_PATTERN.test(src)) return undefined;
+  throw new CliError(
+    `${filePath} has no suffix line. Rebuild the library with customSuffixOutputTarget.`,
+  );
 }
 
 const ORIGINAL_TAG_MARKER = new RegExp(
@@ -368,18 +390,26 @@ export function run(options: CliOptions, env: CliEnv): void {
       `No ${SUFFIX_JSON} found under ${targetDir}. Build the library with customSuffixOutputTarget first.`,
     );
   }
+  const modules = found.filter((f) => path.basename(f) === SUFFIX_JS);
+  // custom-suffix.json is still written for 3.0.0 modules that import it and
+  // for consumers that read it.
   const writes: FileWrite[] = configs.map((filePath) => ({
     filePath,
     content: JSON.stringify(suffix, null, 2),
   }));
+  for (const filePath of modules) {
+    const content = setModuleSuffix(
+      fs.readFileSync(filePath, 'utf8'),
+      suffix,
+      filePath,
+    );
+    if (content !== undefined) writes.push({ filePath, content });
+  }
+  const libraryWrites = writes.length;
 
   const angular = options.angular || options.angularDir;
   if (angular) {
-    const tags = parseTagNames(
-      found
-        .filter((f) => path.basename(f) === SUFFIX_JS)
-        .map((f) => fs.readFileSync(f, 'utf8')),
-    );
+    const tags = parseTagNames(modules.map((f) => fs.readFileSync(f, 'utf8')));
     if (tags.length === 0) {
       throw new CliError(
         `No tag names found in ${targetDir}/**/${SUFFIX_JS}. Build the library with customSuffixOutputTarget first.`,
@@ -404,10 +434,13 @@ export function run(options: CliOptions, env: CliEnv): void {
   env.log(
     `custom-suffix config updated successfully for "${target}"\n` +
       `new suffix set: "${suffix}"\n` +
-      `files written to:\n  ${configs.join('\n  ')}`,
+      `files written to:\n  ${writes
+        .slice(0, libraryWrites)
+        .map((w) => w.filePath)
+        .join('\n  ')}`,
   );
   if (angular) {
-    const angularFiles = writes.slice(configs.length).map((w) => w.filePath);
+    const angularFiles = writes.slice(libraryWrites).map((w) => w.filePath);
     env.log(
       `\nAngular wrapper patched successfully for "${angular}"\n` +
         `Files patched:\n  ${angularFiles.join('\n  ')}\n`,

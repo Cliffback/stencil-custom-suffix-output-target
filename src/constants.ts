@@ -20,3 +20,19 @@ export const SUFFIX_VALUE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const tagNamesLine = (tagNames: readonly string[]): string =>
   `const tagNames = new Set(${JSON.stringify(tagNames)});`;
 export const TAG_NAMES_PATTERN = /const tagNames = new Set\((\[[^\]]*\])\);/;
+/**
+ * The line in `custom-suffix.js` that holds the suffix. The target writes it
+ * with an empty suffix and the CLI rewrites it in place. The value is always a
+ * JSON string literal of a validated suffix (no quotes or backslashes).
+ */
+export const SUFFIX_LINE_COMMENT = '// set by set-custom-suffix';
+export const suffixLine = (suffix: string): string =>
+  `const suffix = ${JSON.stringify(suffix)}; ${SUFFIX_LINE_COMMENT}`;
+export const SUFFIX_LINE_PATTERN =
+  /^const suffix = "(?<value>[a-z0-9-]*)"; \/\/ set by set-custom-suffix$/m;
+/**
+ * The JSON import of `custom-suffix.js` files built by 3.0.0. The CLI leaves
+ * those modules alone, since they read the suffix from `custom-suffix.json`.
+ */
+export const LEGACY_JSON_IMPORT_PATTERN =
+  /^import suffix from "[^"\n]*custom-suffix\.json" with \{ type: "json" \};$/m;

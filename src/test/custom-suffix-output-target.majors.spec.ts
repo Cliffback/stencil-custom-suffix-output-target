@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { suffixLine } from '../constants.ts';
 import {
   findRuntimeExport,
   isTagTransformEnabled,
@@ -206,7 +207,7 @@ describe('customSuffixOutputTarget - Stencil v4 with two dist-custom-elements di
       'import { setTagTransformer } from "./index.js";',
     );
     expect(setup.fileSystem[react('custom-suffix.js')]).toContain(
-      'import suffix from "../custom-suffix.json"',
+      suffixLine(''),
     );
   });
 

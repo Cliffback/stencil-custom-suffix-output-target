@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { SUFFIX_LINE_PATTERN, suffixLine } from '../constants.ts';
 import { findRuntimeExport } from '../custom-suffix-output-target';
 import {
   standaloneTestData,
@@ -23,16 +24,17 @@ function evaluateSuffixModule(
   source: string,
   suffix: string,
 ): SuffixModuleExports {
+  if (!SUFFIX_LINE_PATTERN.test(source)) throw new Error('no suffix line');
   const body = source
+    .replace(SUFFIX_LINE_PATTERN, suffixLine(suffix))
     .split('\n')
     .filter((line) => !line.startsWith('import '))
     .join('\n')
     .replace(/^export const /gm, 'const ');
   return new Function(
-    'suffix',
     'setTagTransformer',
     `${body}\nreturn { transformCustomTag, tagName, isTag };`,
-  )(suffix, () => {}) as SuffixModuleExports;
+  )(() => {}) as SuffixModuleExports;
 }
 
 describe('customSuffixOutputTarget - tag transformer module', () => {
@@ -51,8 +53,8 @@ describe('customSuffixOutputTarget - tag transformer module', () => {
 
     expect(
       setup.fileSystem[setup.suffixModulePath],
-    ).toBe(`import suffix from "../custom-suffix.json" with { type: "json" };
-import { c as setTagTransformer } from "./runtime.js";
+    ).toBe(`import { c as setTagTransformer } from "./runtime.js";
+const suffix = ""; // set by set-custom-suffix
 const tagNames = new Set(["my-component","my-button"]);
 export const customSuffix = suffix;
 export const transformCustomTag = (tag) => {

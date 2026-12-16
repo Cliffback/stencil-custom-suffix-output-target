@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { suffixLine } from '../constants.ts';
 import {
   chunkedStandaloneTestData,
   standaloneTestData,
@@ -48,15 +49,13 @@ describe('customSuffixOutputTarget - multiple standalone outputs', () => {
     );
   });
 
-  it('points every suffix module at the shared config', async () => {
+  it('embeds the suffix in every module and writes one shared config', async () => {
     await setup.runGenerator();
 
-    expect(setup.fileSystem[setup.suffixModulePath]).toContain(
-      'import suffix from "../custom-suffix.json"',
-    );
-    expect(setup.fileSystem[chunked('custom-suffix.js')]).toContain(
-      'import suffix from "../../custom-suffix.json"',
-    );
+    for (const file of [setup.suffixModulePath, chunked('custom-suffix.js')]) {
+      expect(setup.fileSystem[file]).toContain(suffixLine(''));
+      expect(setup.fileSystem[file]).not.toContain('custom-suffix.json');
+    }
     const configs = Object.keys(setup.fileSystem).filter((file) =>
       file.endsWith('custom-suffix.json'),
     );
