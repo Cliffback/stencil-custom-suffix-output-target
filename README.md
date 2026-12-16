@@ -340,6 +340,7 @@ After configuring the suffix (and running the angular patch if applicable), you 
 - Only transforms **`standalone`** (v5) and **`dist-custom-elements`** (v4) output targets (not `loader-bundle` / `dist`).
 - Requires `compat.additionalTagTransformers: true` (v5) or `extras.additionalTagTransformers: true` (v4).
 - On v4, requires `export { setTagTransformer } from '@stencil/core';` in `src/index.ts`.
+- On v4, `stencil build --dev` doesn't build `dist-custom-elements`, so there is nothing to suffix and the target only logs an info message. Use `stencil build --dev --esm` to test suffixes locally.
 - All packages need to be in the same node_modules tree.
 - Requires consumer apps to set the suffix with `set-custom-suffix`.  
 - Production builds (`stencil build` without `--dev` or `--watch`) always reset the suffix in `custom-suffix.js` and `custom-suffix.json` to `""`, so a suffix set while developing is never published. Dev and watch builds keep a suffix set with `set-custom-suffix`; if the existing `custom-suffix.js` has no valid suffix line (or the output dirs disagree), they reset it to `""` and warn (expected once after upgrading from 3.0.0). `devMode: true` in `stencil.config.ts` also counts as a dev build, so a plain `stencil build` keeps the suffix there; publish from a production build. Stencil v5 skips custom output targets in `--dev` builds by default; this target opts out with `skipInDev: false`.

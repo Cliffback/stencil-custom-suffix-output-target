@@ -13,6 +13,8 @@ export interface ConfigLike {
   rootDir?: string;
   devMode?: boolean;
   watch?: boolean;
+  /** Stencil v4: false in `--dev` builds without `--esm`. Absent on v5. */
+  buildDist?: boolean;
   outputTargets?: readonly OutputTargetLike[];
   /** Stencil v5. */
   compat?: { additionalTagTransformers?: unknown };

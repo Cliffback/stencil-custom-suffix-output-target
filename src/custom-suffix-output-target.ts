@@ -52,7 +52,7 @@ function warn(buildCtx: BuildCtxLike, messageText: string): void {
 
 function report(
   buildCtx: BuildCtxLike,
-  level: 'warn' | 'error',
+  level: 'warn' | 'error' | 'info',
   messageText: string,
 ): void {
   buildCtx.diagnostics.push({
@@ -84,6 +84,18 @@ const createTarget = (
       warn(
         buildCtx,
         '`additionalTagTransformers` is not enabled, so tag names will not be suffixed. Set `compat.additionalTagTransformers` (Stencil v5) or `extras.additionalTagTransformers` (Stencil v4).',
+      );
+      return;
+    }
+
+    // Stencil v4 skips dist-custom-elements in `--dev` builds unless `--esm`
+    // is passed (`buildDist = !devMode || buildEs5`), so there is nothing to
+    // suffix. v5 has no `buildDist` and builds standalone output in dev.
+    if (config.buildDist === false) {
+      report(
+        buildCtx,
+        'info',
+        "dist-custom-elements isn't built (buildDist is false), so nothing was suffixed. For dev builds, run `stencil build --dev --esm` or set `buildDist: true`.",
       );
       return;
     }

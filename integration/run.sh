@@ -71,9 +71,37 @@ else
 
   echo "::group::Dev rebuild keeps the suffix"
   expect_suffix "--$SUFFIX_ARG"
-  npx --no-install stencil build --dev
+  # v4 only builds dist-custom-elements in dev builds with --esm. Delete the
+  # index.js files (custom-suffix.js holds the suffix to keep) so the check
+  # can't pass on output left by the previous build.
+  index_count="$(find dist -name index.js | wc -l)"
+  find dist -name index.js -delete
+  if [ "$major" = "4" ]; then
+    npx --no-install stencil build --dev --esm
+  else
+    npx --no-install stencil build --dev
+  fi
+  if [ "$(find dist -name index.js | wc -l)" != "$index_count" ]; then
+    echo "dev build did not rebuild all $index_count index.js files" >&2
+    exit 1
+  fi
   expect_suffix "--$SUFFIX_ARG"
   echo "::endgroup::"
+
+  if [ "$major" = "4" ]; then
+    echo "::group::Plain v4 dev build logs one info and no warnings"
+    dev_log="$(npx --no-install stencil build --dev 2>&1)"
+    printf '%s\n' "$dev_log"
+    if ! printf '%s\n' "$dev_log" | tr -s ' \n' '  ' | grep -qF -- 'buildDist is false'; then
+      echo "expected the dev-build info message" >&2
+      exit 1
+    fi
+    if printf '%s\n' "$dev_log" | grep -qE '\[ WARN|was not found'; then
+      echo "expected no warnings in a plain v4 dev build" >&2
+      exit 1
+    fi
+    echo "::endgroup::"
+  fi
 
   echo "::group::Production build resets the suffix"
   npx --no-install stencil build
