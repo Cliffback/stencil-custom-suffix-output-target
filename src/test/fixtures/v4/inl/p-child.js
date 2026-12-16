@@ -1,0 +1,1 @@
+import{P as o,d as s}from"./p-DFEoKAU2.js";const p=o,r=s;export{p as PChild,r as defineCustomElement}
