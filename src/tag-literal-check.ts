@@ -1,7 +1,7 @@
 /**
  * Detects hand-written tag name literals in built Stencil output.
  *
- * The generated shapes this relies on were verified against Stencil 4.45.x
+ * The generated shapes this relies on were verified against Stencil 4.39.0 and 4.45.x
  * (`dist-custom-elements`: externalRuntime true/false,
  * single-export-module, auto-define-custom-elements; prod and dev) and
  * 5.0.0-rc.23 (`standalone`, minified and unminified):
@@ -10,7 +10,8 @@
  * - the meta call `proxyCustomElement(class ..., [flags, "tag", ...])`;
  * - `h("tag", { key: ... })` and `h("tag", null)` render calls;
  * - the defineCustomElement block `["tag", ...].forEach(...)`, including
- *   its `case "tag":` and `"tag" === e` checks;
+ *   its `case "tag":` and `"tag" === e` checks, and its unminified 4.39
+ *   form `const components = ["tag"]; components.forEach(...)`;
  * - v4 single-export-module chunks that hold both the runtime and
  *   component code;
  * - v5 `loader.js`, which is skipped entirely.
@@ -50,7 +51,8 @@ export interface TagLiteralFinding {
  * - any literal passed directly to a function imported from the Stencil
  *   runtime (`transformTag(...)`, `h(...)`), whatever its minified name;
  * - the component meta tuple passed to `proxyCustomElement(..., [1, "tag"])`;
- * - the generated `["tag", ...].forEach(...)` block of `defineCustomElement`.
+ * - the generated `["tag", ...].forEach(...)` block of `defineCustomElement`,
+ *   or its `const components = [...]; components.forEach(...)` form.
  *
  * The runtime module is found from imports named `transformTag`, `h` or
  * `proxyCustomElement`, and from the callee of `x(class ..., [n, "tag"])`
@@ -183,7 +185,12 @@ function isHandledByStencil(
     return true;
   }
   for (let node: ts.Node = parent; !ts.isSourceFile(node); node = node.parent) {
-    if (isComponentsForEach(node, tags)) return true;
+    if (
+      isComponentsForEach(node, tags) ||
+      isComponentsDeclaration(node, tags)
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -201,21 +208,102 @@ function isRuntimeCallArgument(
   );
 }
 
-/** `["tag-a", "tag-b"].forEach(...)`, emitted by defineCustomElement. */
+/**
+ * The generated defineCustomElement loop: `["tag-a", "tag-b"].forEach(...)`
+ * (minified) or `const components = ["tag-a"]; components.forEach(...)`
+ * (unminified, e.g. Stencil 4.39).
+ */
 function isComponentsForEach(node: ts.Node, tags: Set<string>): boolean {
   if (!ts.isCallExpression(node)) return false;
   const callee = node.expression;
   if (
     !ts.isPropertyAccessExpression(callee) ||
-    callee.name.text !== 'forEach' ||
-    !ts.isArrayLiteralExpression(callee.expression)
+    callee.name.text !== 'forEach'
   ) {
     return false;
   }
-  const elements = callee.expression.elements;
+  const receiver = callee.expression;
+  if (ts.isArrayLiteralExpression(receiver)) {
+    return isTagArray(receiver, tags);
+  }
   return (
-    elements.length > 0 &&
-    elements.every(
+    ts.isIdentifier(receiver) &&
+    findComponentsDeclaration(node, receiver.text, tags) !== undefined
+  );
+}
+
+/**
+ * `const components = ["tag", ...]` whose name is iterated with
+ * `components.forEach(...)` by a later statement of the same block.
+ */
+function isComponentsDeclaration(
+  node: ts.Node,
+  tags: Set<string>,
+): node is ts.VariableDeclaration {
+  if (
+    !ts.isVariableDeclaration(node) ||
+    !ts.isIdentifier(node.name) ||
+    node.initializer === undefined ||
+    !ts.isArrayLiteralExpression(node.initializer) ||
+    !isTagArray(node.initializer, tags)
+  ) {
+    return false;
+  }
+  const list = node.parent;
+  const statement = list.parent;
+  if (
+    !ts.isVariableDeclarationList(list) ||
+    (list.flags & ts.NodeFlags.Const) === 0 ||
+    !ts.isVariableStatement(statement) ||
+    !ts.isBlock(statement.parent)
+  ) {
+    return false;
+  }
+  const name = node.name.text;
+  const statements = statement.parent.statements;
+  return statements
+    .slice(statements.indexOf(statement) + 1)
+    .some(
+      (s) =>
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        ts.isPropertyAccessExpression(s.expression.expression) &&
+        s.expression.expression.name.text === 'forEach' &&
+        ts.isIdentifier(s.expression.expression.expression) &&
+        s.expression.expression.expression.text === name,
+    );
+}
+
+/** The components declaration a `name.forEach(...)` call iterates over. */
+function findComponentsDeclaration(
+  call: ts.CallExpression,
+  name: string,
+  tags: Set<string>,
+): ts.VariableDeclaration | undefined {
+  const statement = call.parent;
+  if (!ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) {
+    return undefined;
+  }
+  const statements = statement.parent.statements;
+  for (const s of statements.slice(0, statements.indexOf(statement))) {
+    if (!ts.isVariableStatement(s)) continue;
+    for (const decl of s.declarationList.declarations) {
+      if (
+        ts.isIdentifier(decl.name) &&
+        decl.name.text === name &&
+        isComponentsDeclaration(decl, tags)
+      ) {
+        return decl;
+      }
+    }
+  }
+  return undefined;
+}
+
+function isTagArray(array: ts.ArrayLiteralExpression, tags: Set<string>) {
+  return (
+    array.elements.length > 0 &&
+    array.elements.every(
       (el) =>
         (ts.isStringLiteral(el) || ts.isNoSubstitutionTemplateLiteral(el)) &&
         tags.has(el.text),

@@ -25,6 +25,8 @@ import {
   v5Dev,
   v5Minified,
   v5MinifiedBad,
+  v439External,
+  v439Inline,
 } from './tag-literal-check.data.ts';
 
 const TAGS = ['p-parent', 'p-child', 'p-bad'];
@@ -165,5 +167,47 @@ describe('formatTagLiteralWarning', () => {
     ).toBe(
       "dist/a/p-bad.js: tag name literals 'P-CHILD', 'p-bad' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('p-child') from @stencil/core, or isTag(el, 'p-child') from custom-suffix.js outside component source.",
     );
+  });
+});
+
+describe('findUntransformedTagLiterals - Stencil 4.39 unminified define block', () => {
+  it.each([
+    ['externalRuntime', v439External],
+    ['inline runtime', v439Inline],
+  ])('reports nothing for %s', (_name, dir) => {
+    expect(findUntransformedTagLiterals(filesOf(dir), TAGS)).toEqual([]);
+  });
+
+  it('still reports hand-written comparisons next to the define block', () => {
+    const files = filesOf(v439External).map((file) =>
+      file.filePath.endsWith('/p-child2.js')
+        ? {
+            ...file,
+            content: file.content.replace(
+              'render() {',
+              'isChild(el) { return el.tagName === \'P-CHILD\' || el.localName === "p-parent"; }\n    render() {',
+            ),
+          }
+        : file,
+    );
+    expect(findUntransformedTagLiterals(files, TAGS)).toEqual([
+      { filePath: `${DIR}/p-child2.js`, literals: ['P-CHILD', 'p-parent'] },
+    ]);
+  });
+
+  it('does not exempt a tag array that is not iterated by forEach', () => {
+    expect(
+      scan(
+        'function f(el) { const components = ["p-child"]; return components.includes(el.localName); }',
+      ),
+    ).toEqual([{ filePath: `${DIR}/file0.js`, literals: ['p-child'] }]);
+  });
+
+  it('does not exempt a mutable components array', () => {
+    expect(
+      scan(
+        'function f() { let components = ["p-child"]; components.forEach((t) => { if (t === "p-child") {} }); }',
+      ),
+    ).toEqual([{ filePath: `${DIR}/file0.js`, literals: ['p-child'] }]);
   });
 });
