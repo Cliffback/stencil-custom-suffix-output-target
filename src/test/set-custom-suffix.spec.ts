@@ -376,5 +376,63 @@ describe('set-custom-suffix', () => {
         `selectors: [['my-button--other'/*original-tag: 'my-button'*/]],`,
       );
     });
+
+    describe('comments', () => {
+      const FESM = [
+        '/**',
+        ' * @deprecated Use the "size" attribute on "my-card" instead.',
+        " * Old usage: selector: 'my-card'",
+        ' */',
+        "// see 'my-card' and selector: 'my-button'",
+        "const url = 'https://example.com/my-card'; // 'my-card'",
+        'const re = ///"my-card"/;',
+        "selector: 'my-button'",
+      ].join('\n');
+
+      it('ignores own tags in comments of fesm files', () => {
+        const { result, out } = patch(FESM);
+        expect(result.status).toBe(0);
+        expect(out).toBe(
+          FESM.replace(
+            /selector: 'my-button'$/,
+            "selector: 'my-button--app'/*original-tag: 'my-button'*/",
+          ),
+        );
+        // Re-runs still read the original-tag marker.
+        const again = patch(FESM, 'other');
+        expect(again.result.status).toBe(0);
+        expect(again.out).toContain(
+          "selector: 'my-button--other'/*original-tag: 'my-button'*/",
+        );
+        expect(again.out).toContain('on "my-card" instead');
+      });
+
+      it('ignores own tags in JSDoc of proxies.d.ts', () => {
+        const source = [
+          'export declare class MyButton {',
+          '  /**',
+          '   * @deprecated Use the "size" attribute on "my-card" instead.',
+          '   */',
+          '  size: string;',
+          '  static ɵcmp: i0.ɵɵComponentDeclaration<MyButton, "my-button", never, {}, {}, never, ["*"], false, never>;',
+          '}',
+        ].join('\n');
+        const { result, out } = patch(
+          source,
+          'app',
+          path.join('directives', 'proxies.d.ts'),
+        );
+        expect(result.status).toBe(0);
+        expect(out).toContain(
+          `<MyButton, 'my-button--app'/*original-tag: 'my-button'*/, never`,
+        );
+        expect(out).toContain('on "my-card" instead');
+      });
+
+      it('still reports own tags in strings that contain //', () => {
+        const src = "const a = 'https://x//'; tag('my-card');";
+        expect(findUnpatchedSelectors(src, ['my-card'])).toEqual(['my-card']);
+      });
+    });
   });
 });

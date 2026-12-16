@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import yargs from 'yargs';
 import {
   DEFAULT_DIST_DIR,
@@ -125,6 +126,61 @@ export function parseTagNames(sources: readonly string[]): string[] {
   return [...tags];
 }
 
+const ORIGINAL_TAG_MARKER = new RegExp(
+  String.raw`^\/\*${ORIGINAL_TAG_COMMENT}["'][^"'*]*["']\*\/$`,
+);
+
+/**
+ * Returns the [start, end) ranges of comments in `src`, except the
+ * original-tag markers of a previous run. Uses the TypeScript parser, so `//`
+ * or `/*` inside strings, template literals and regexes is not a comment.
+ */
+export function commentRanges(
+  src: string,
+  fileName = 'file.js',
+): [number, number][] {
+  const kind = fileName.endsWith('.d.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS;
+  const sf = ts.createSourceFile(
+    fileName,
+    src,
+    ts.ScriptTarget.Latest,
+    false,
+    kind,
+  );
+  const seen = new Set<number>();
+  const ranges: [number, number][] = [];
+  const add = (list: readonly ts.CommentRange[] | undefined) => {
+    for (const r of list ?? []) {
+      if (seen.has(r.pos)) continue;
+      seen.add(r.pos);
+      if (ORIGINAL_TAG_MARKER.test(src.slice(r.pos, r.end))) continue;
+      ranges.push([r.pos, r.end]);
+    }
+  };
+  const visit = (node: ts.Node) => {
+    add(ts.getLeadingCommentRanges(src, node.pos));
+    add(ts.getTrailingCommentRanges(src, node.end));
+    node.getChildren(sf).forEach(visit);
+  };
+  visit(sf);
+  return ranges.sort((a, b) => a[0] - b[0]);
+}
+
+const inRanges = (pos: number, ranges: readonly [number, number][]) =>
+  ranges.some(([start, end]) => pos >= start && pos < end);
+
+/** Replaces comments (not original-tag markers) with spaces. */
+function blankComments(src: string, fileName?: string): string {
+  let out = '';
+  let last = 0;
+  for (const [start, end] of commentRanges(src, fileName)) {
+    out +=
+      src.slice(last, start) + src.slice(start, end).replace(/[^\n]/g, ' ');
+    last = end;
+  }
+  return out + src.slice(last);
+}
+
 export interface PatchResult {
   out: string;
   patched: number;
@@ -139,6 +195,7 @@ export function patchAngularSelectors(
   src: string,
   tags: readonly string[],
   suffix: string,
+  fileName?: string,
 ): PatchResult {
   if (tags.length === 0) return { out: src, patched: 0, unpatched: [] };
   const tagAlt = tags.map(escapeRegex).join('|');
@@ -150,27 +207,39 @@ export function patchAngularSelectors(
     'g',
   );
   let patched = 0;
+  const comments = commentRanges(src, fileName);
   const out = src.replace(re, (...args) => {
     const groups = args.at(-1) as Record<string, string | undefined>;
+    const offset = args.at(-3) as number;
     const original = groups.comment ? groups.original : groups.value;
-    if (original === undefined || !tags.includes(original)) {
+    if (
+      original === undefined ||
+      !tags.includes(original) ||
+      inRanges(offset, comments)
+    ) {
       return args[0] as string;
     }
     patched++;
     return `${groups.prefix}'${original}${suffix}'/*${ORIGINAL_TAG_COMMENT}'${original}'*/`;
   });
-  return { out, patched, unpatched: findUnpatchedSelectors(out, tags) };
+  return {
+    out,
+    patched,
+    unpatched: findUnpatchedSelectors(out, tags, fileName),
+  };
 }
 
 /**
- * Lists own tags still present as a bare string literal (not inside an
- * original-tag comment), i.e. selectors the patterns above did not reach.
+ * Lists own tags still present as a bare string literal (not inside a
+ * comment or an original-tag marker), i.e. selectors the patterns above did
+ * not reach.
  */
 export function findUnpatchedSelectors(
   src: string,
   tags: readonly string[],
+  fileName?: string,
 ): string[] {
-  const withoutComments = src.replace(
+  const withoutComments = blankComments(src, fileName).replace(
     new RegExp(String.raw`\/\*${ORIGINAL_TAG_COMMENT}[^*]*\*\/`, 'g'),
     '',
   );
@@ -263,6 +332,7 @@ function planAngular(
       fs.readFileSync(filePath, 'utf8'),
       tags,
       suffix,
+      path.basename(filePath),
     );
     totalPatched += result.patched;
     for (const tag of result.unpatched) failures.push(`${filePath}: ${tag}`);
