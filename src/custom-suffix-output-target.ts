@@ -46,14 +46,6 @@ export function isTagTransformEnabled(config: ConfigLike): boolean {
   );
 }
 
-/** v5 emits `standalone`, v4 emits `dist-custom-elements`. */
-export function stencilMajor(config: ConfigLike): 4 | 5 {
-  const types = (config.outputTargets ?? []).map((t) => String(t.type));
-  if (types.includes('standalone')) return 5;
-  if (types.includes('dist-custom-elements')) return 4;
-  return config.compat !== undefined ? 5 : 4;
-}
-
 function warn(buildCtx: BuildCtxLike, messageText: string): void {
   report(buildCtx, 'warn', messageText);
 }
@@ -89,13 +81,9 @@ const createTarget = (
     }
 
     if (!isTagTransformEnabled(config)) {
-      const flag =
-        stencilMajor(config) === 5
-          ? 'compat.additionalTagTransformers'
-          : 'extras.additionalTagTransformers';
       warn(
         buildCtx,
-        `\`${flag}\` is not enabled, so tag names will not be suffixed.`,
+        '`additionalTagTransformers` is not enabled, so tag names will not be suffixed. Set `compat.additionalTagTransformers` (Stencil v5) or `extras.additionalTagTransformers` (Stencil v4).',
       );
       return;
     }

@@ -106,15 +106,15 @@ describe('customSuffixOutputTarget - Stencil v4', () => {
     expect(setup.fileSystem[setup.suffixModulePath]).toBeUndefined();
   });
 
-  it('warns with the v4 flag name when disabled', async () => {
+  it('names both the v4 and v5 flags when disabled', async () => {
     setup.config.extras = {};
     await setup.runGenerator();
 
     expect(setup.build.diagnostics).toEqual([
       expect.objectContaining({
         level: 'warn',
-        messageText: expect.stringContaining(
-          '`extras.additionalTagTransformers`',
+        messageText: expect.stringMatching(
+          /`compat\.additionalTagTransformers` \(Stencil v5\) or `extras\.additionalTagTransformers` \(Stencil v4\)/,
         ),
       }),
     ]);
