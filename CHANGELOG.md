@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.1.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.0.0...v3.1.0) (2026-12-16)
+
+
+### Features
+
+* embed the suffix in custom-suffix.js instead of importing custom-suffix.json ([#72](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/72)) ([d5770f1](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/d5770f1f5d59f39f6f6a0ee354c3429ad7a31b6d))
+
+
+### Bug Fixes
+
+* keep the CLI-set suffix in dev and watch rebuilds ([252269b](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/252269b5d44318ff23ed7c1a95935bcfcdcb650e))
+* report one info instead of missing-index warnings when Stencil v4 skips dist-custom-elements ([#76](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/76)) ([ce7430a](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/ce7430a337014706d042bdb02f9df092b9fabf23))
+* run the output target in Stencil v5 --dev builds (skipInDev: false), so dev builds get custom-suffix.js ([252269b](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/252269b5d44318ff23ed7c1a95935bcfcdcb650e))
+
 ## [3.0.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v2.1.0...v3.0.0) (2026-12-16)
 
 
