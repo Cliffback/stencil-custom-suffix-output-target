@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { SUFFIX_LINE_PATTERN, suffixLine } from '../constants.ts';
-import { findRuntimeExport } from '../custom-suffix-output-target';
+import {
+  customSuffixOutputTarget,
+  findRuntimeExport,
+} from '../custom-suffix-output-target';
 import {
   standaloneTestData,
   syntheticImportExportIndex,
@@ -311,6 +314,132 @@ if (suffix) {
       expect.objectContaining({ level: 'warn' }),
     ]);
     expect(setup.compiler.fs.writeFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('customSuffixOutputTarget - existing suffix on rebuild', () => {
+  const setup = new TestComponentSetup({
+    tagName: 'my-component',
+    dependencies: ['my-button'],
+    outputPath: '/mock/dist/components',
+  });
+  const configPath = '/mock/dist/custom-suffix.json';
+
+  const suffixOf = (source: string | undefined) =>
+    source === undefined
+      ? undefined
+      : SUFFIX_LINE_PATTERN.exec(source)?.groups?.value;
+
+  /** Builds once, then sets the suffix like the CLI does. */
+  async function buildAndSetSuffix(suffix: string) {
+    await setup.runGenerator();
+    const source = setup.fileSystem[setup.suffixModulePath];
+    setup.fileSystem[setup.suffixModulePath] = source.replace(
+      SUFFIX_LINE_PATTERN,
+      suffixLine(suffix),
+    );
+    setup.fileSystem[configPath] = JSON.stringify(suffix);
+    setup.build.diagnostics = [];
+  }
+
+  beforeEach(() => {
+    mockSetup(setup);
+  });
+
+  it.each([
+    ['watch', { watch: true }],
+    ['dev', { devMode: true }],
+  ])('keeps a suffix set by the CLI in a %s rebuild', async (_, flags) => {
+    Object.assign(setup.config, flags);
+    await buildAndSetSuffix('--x');
+
+    await setup.runGenerator();
+
+    expect(suffixOf(setup.fileSystem[setup.suffixModulePath])).toBe('--x');
+    expect(setup.fileSystem[configPath]).toBe('"--x"');
+    expect(setup.build.diagnostics).toEqual([]);
+  });
+
+  it('reads the existing module from disk, not the in-memory cache', async () => {
+    setup.config.watch = true;
+
+    await setup.runGenerator();
+
+    expect(setup.compiler.fs.readFile).toHaveBeenCalledWith(
+      setup.suffixModulePath,
+      { useCache: false },
+    );
+  });
+
+  it('runs in Stencil v5 dev builds', () => {
+    expect(customSuffixOutputTarget().skipInDev).toBe(false);
+  });
+
+  it('writes an empty suffix in a clean dev build', async () => {
+    setup.config.devMode = true;
+
+    await setup.runGenerator();
+
+    expect(suffixOf(setup.fileSystem[setup.suffixModulePath])).toBe('');
+    expect(setup.fileSystem[configPath]).toBe('""');
+    expect(setup.build.diagnostics).toEqual([]);
+  });
+
+  it('resets the suffix in a production build', async () => {
+    await buildAndSetSuffix('--x');
+
+    await setup.runGenerator();
+
+    expect(suffixOf(setup.fileSystem[setup.suffixModulePath])).toBe('');
+    expect(setup.fileSystem[configPath]).toBe('""');
+  });
+
+  it.each([
+    ['no suffix line', 'garbage'],
+    ['an invalid suffix value', suffixLine('x')],
+  ])('regenerates a module with %s and warns', async (_, content) => {
+    setup.config.devMode = true;
+    setup.fileSystem[setup.suffixModulePath] = content;
+
+    await setup.runGenerator();
+
+    expect(suffixOf(setup.fileSystem[setup.suffixModulePath])).toBe('');
+    expect(setup.fileSystem[configPath]).toBe('""');
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        messageText: expect.stringContaining(
+          'reset to "". This is expected once after upgrading from 3.0.0',
+        ),
+      }),
+    ]);
+  });
+  it('resets output dirs with different suffixes and warns', async () => {
+    const otherDir = '/mock/dist/other';
+    const otherModule = path.join(otherDir, 'custom-suffix.js');
+    setup.config.devMode = true;
+    setup.config.outputTargets = [
+      { type: 'standalone', dir: setup.outputPath },
+      { type: 'standalone', dir: otherDir },
+    ];
+    setup.fileSystem[path.join(otherDir, 'index.js')] =
+      setup.fileSystem[setup.indexPath];
+    setup.fileSystem[setup.suffixModulePath] = suffixLine('--a');
+    setup.fileSystem[otherModule] = suffixLine('--b');
+
+    await setup.runGenerator();
+
+    expect(suffixOf(setup.fileSystem[setup.suffixModulePath])).toBe('');
+    expect(suffixOf(setup.fileSystem[otherModule])).toBe('');
+    expect(setup.fileSystem[configPath]).toBe('""');
+    expect(setup.build.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          messageText: expect.stringContaining('different suffixes'),
+        }),
+      ]),
+    );
   });
 });
 

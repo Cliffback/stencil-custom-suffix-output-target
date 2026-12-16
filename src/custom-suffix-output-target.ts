@@ -1,6 +1,13 @@
 import path from 'node:path';
 import ts from 'typescript';
-import { SUFFIX_JS, suffixLine, tagNamesLine } from './constants.ts';
+import {
+  SUFFIX_JS,
+  SUFFIX_LINE_PATTERN,
+  SUFFIX_PREFIX,
+  SUFFIX_VALUE_PATTERN,
+  suffixLine,
+  tagNamesLine,
+} from './constants.ts';
 import { getSuffixPaths } from './custom-suffix-utils.ts';
 import type {
   BuildCtxLike,
@@ -70,6 +77,9 @@ const createTarget = (
 ): CustomOutputTarget => ({
   type: 'custom',
   name: HEADER,
+  // Stencil v5 defaults custom targets to `skipInDev: true`. Without this
+  // module dev builds can't be suffixed at all. v4 ignores the flag.
+  skipInDev: false,
   generator: async (config, compilerCtx, buildCtx) => {
     if (config.extras?.tagNameTransform) {
       warn(
@@ -93,6 +103,10 @@ const createTarget = (
     const { outputDirs, configPath, typesPath } = getSuffixPaths(config);
     const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
 
+    const suffix = isPublishBuild(config)
+      ? ''
+      : await readExistingSuffix(compilerCtx.fs, buildCtx, outputDirs);
+
     let missingExport = false;
     for (const outputDir of outputDirs) {
       const result = await writeSuffixModule(
@@ -100,6 +114,7 @@ const createTarget = (
         buildCtx,
         outputDir,
         tagNames,
+        suffix,
       );
       if (result === 'missing-export') missingExport = true;
       if (options.checkTagLiterals !== false) {
@@ -120,10 +135,68 @@ const createTarget = (
 
     // Kept for backwards compatibility within 3.x: the CLI finds packages by
     // it, and consumers may read it. The modules no longer import it.
-    await compilerCtx.fs.writeFile(configPath, JSON.stringify(''));
+    await compilerCtx.fs.writeFile(configPath, JSON.stringify(suffix));
     buildCtx.debug('Generated custom suffix config file');
   },
 });
+
+/**
+ * A build that may be published: neither `--dev` nor `--watch`. Stencil uses
+ * the same test (e.g. for its package.json checks). Such builds always ship
+ * an empty suffix, so a suffix set while developing can't leak into a
+ * package, even when the output target has `empty: false`.
+ */
+export function isPublishBuild(config: ConfigLike): boolean {
+  return !config.devMode && !config.watch;
+}
+
+/** Whether `suffix` is a value the CLI could have written. */
+function isValidSuffix(suffix: string): boolean {
+  return (
+    suffix === '' ||
+    (suffix.startsWith(SUFFIX_PREFIX) &&
+      SUFFIX_VALUE_PATTERN.test(suffix.slice(SUFFIX_PREFIX.length)))
+  );
+}
+
+/**
+ * Reads the suffix a developer set with the CLI from the existing
+ * `custom-suffix.js` files, so dev and watch rebuilds keep it. Reads from
+ * disk, because the CLI writes there while Stencil's in-memory cache still
+ * holds the module of the previous build. Missing files give `''`. A file
+ * without a valid suffix line, or dirs that disagree, give `''` and a warning.
+ */
+async function readExistingSuffix(
+  fs: CompilerFs,
+  buildCtx: BuildCtxLike,
+  outputDirs: readonly string[],
+): Promise<string> {
+  const found = new Set<string>();
+  for (const outputDir of outputDirs) {
+    const filePath = path.join(outputDir, SUFFIX_JS);
+    const content = await fs
+      .readFile(filePath, { useCache: false })
+      .catch(() => undefined);
+    if (typeof content !== 'string') continue;
+    const value = SUFFIX_LINE_PATTERN.exec(content)?.groups?.value;
+    if (value === undefined || !isValidSuffix(value)) {
+      warn(
+        buildCtx,
+        `${filePath} has no valid suffix line, so the suffix was reset to "". This is expected once after upgrading from 3.0.0; run set-custom-suffix again.`,
+      );
+      return '';
+    }
+    found.add(value);
+  }
+  if (found.size > 1) {
+    warn(
+      buildCtx,
+      `The custom-suffix.js files have different suffixes (${[...found].map((v) => JSON.stringify(v)).join(', ')}), so they are reset to an empty suffix.`,
+    );
+    return '';
+  }
+  return [...found][0] ?? '';
+}
 
 /** Files Stencil generates that legitimately hold raw tag names. */
 const UNSCANNED_FILES = new Set([SUFFIX_JS, LOADER_FILE]);
@@ -191,6 +264,7 @@ async function writeSuffixModule(
   buildCtx: BuildCtxLike,
   outputDir: string,
   tagNames: string[],
+  suffix: string,
 ): Promise<'missing-export' | undefined> {
   const indexPath = path.join(outputDir, INDEX_FILE);
   const indexContent = await readOptional(fs, indexPath);
@@ -209,7 +283,7 @@ async function writeSuffixModule(
     return 'missing-export';
   }
 
-  const suffixModule = createSuffixModule(runtimeImport, tagNames);
+  const suffixModule = createSuffixModule(runtimeImport, tagNames, suffix);
   await fs.writeFile(path.join(outputDir, SUFFIX_JS), suffixModule);
   await fs.writeFile(
     path.join(outputDir, SUFFIX_JS.replace(/\.js$/, '.d.ts')),
@@ -234,6 +308,7 @@ async function writeSuffixModule(
 export function createSuffixModule(
   runtimeImport: RuntimeExport,
   tagNames: string[],
+  suffix = '',
 ): string {
   const binding =
     runtimeImport.exportName === SET_TAG_TRANSFORMER
@@ -241,7 +316,7 @@ export function createSuffixModule(
       : `${runtimeImport.exportName} as ${SET_TAG_TRANSFORMER}`;
   return [
     `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
-    suffixLine(''),
+    suffixLine(suffix),
     tagNamesLine(tagNames),
     'export const customSuffix = suffix;',
     'export const transformCustomTag = (tag) => {',

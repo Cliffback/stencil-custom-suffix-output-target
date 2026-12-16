@@ -342,7 +342,7 @@ After configuring the suffix (and running the angular patch if applicable), you 
 - On v4, requires `export { setTagTransformer } from '@stencil/core';` in `src/index.ts`.
 - All packages need to be in the same node_modules tree.
 - Requires consumer apps to set the suffix with `set-custom-suffix`.  
-- Every build resets the suffix in `custom-suffix.js` and `custom-suffix.json` to `""`. In watch mode, re-run `set-custom-suffix` after rebuilds.
+- Production builds (`stencil build` without `--dev` or `--watch`) always reset the suffix in `custom-suffix.js` and `custom-suffix.json` to `""`, so a suffix set while developing is never published. Dev and watch builds keep a suffix set with `set-custom-suffix`; if the existing `custom-suffix.js` has no valid suffix line (or the output dirs disagree), they reset it to `""` and warn (expected once after upgrading from 3.0.0). `devMode: true` in `stencil.config.ts` also counts as a dev build, so a plain `stencil build` keeps the suffix there; publish from a production build. Stencil v5 skips custom output targets in `--dev` builds by default; this target opts out with `skipInDev: false`.
 - Multiple apps must use **different suffixes** to avoid conflicts.
 - Multiple versions of the same library in one app is not supported.
 - On Stencil v4 with `externalRuntime: true`, libraries using this target that share one `@stencil/core/internal/client` instance (same app bundle, or microfrontends sharing `@stencil/core` via Module Federation/import maps) share one tag transformer: the last-loaded library's transformer wins. Separately bundled microfrontends, Stencil v5, and `externalRuntime: false` are unaffected.

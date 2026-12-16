@@ -47,6 +47,39 @@ else
   echo "::group::set-custom-suffix (bin from tarball)"
   npx --no-install set-custom-suffix --set "$SUFFIX_ARG" --target-dir .
   echo "::endgroup::"
+
+  # Every custom-suffix.js and custom-suffix.json must hold the given suffix,
+  # and no custom-suffix.js may go missing between builds.
+  expect_suffix() {
+    local want="$1" file files js_count
+    files="$(find . -path ./node_modules -prune -o -name 'custom-suffix.js' -print -o -name 'custom-suffix.json' -print)"
+    js_count="$(printf '%s\n' "$files" | grep -c 'custom-suffix\.js$' || true)"
+    if [ "$js_count" = "0" ] || { [ -n "${EXPECTED_JS_COUNT:-}" ] && [ "$js_count" != "$EXPECTED_JS_COUNT" ]; }; then
+      echo "expected ${EXPECTED_JS_COUNT:-some} custom-suffix.js files, found $js_count" >&2
+      exit 1
+    fi
+    EXPECTED_JS_COUNT="$js_count"
+    for file in $files; do
+      if ! grep -qF "\"$want\"" "$file"; then
+        echo "$file: expected suffix \"$want\":" >&2
+        grep -n 'suffix' "$file" >&2 || cat "$file" >&2
+        exit 1
+      fi
+    done
+    echo "All custom-suffix files hold \"$want\""
+  }
+
+  echo "::group::Dev rebuild keeps the suffix"
+  expect_suffix "--$SUFFIX_ARG"
+  npx --no-install stencil build --dev
+  expect_suffix "--$SUFFIX_ARG"
+  echo "::endgroup::"
+
+  echo "::group::Production build resets the suffix"
+  npx --no-install stencil build
+  expect_suffix ""
+  npx --no-install set-custom-suffix --set "$SUFFIX_ARG" --target-dir .
+  echo "::endgroup::"
 fi
 
 echo "::group::Playwright smoke test"
