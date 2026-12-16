@@ -9,10 +9,13 @@ import {
   run as runCli,
   toSuffix,
 } from '../cli/set-custom-suffix-core.ts';
+import { SUFFIX_LINE_PATTERN, suffixLine } from '../constants.ts';
 
 const ANGULAR_SOURCE = `selectors: [['my-button']],`;
 const ANGULAR_EXPECTED = `selectors: [['my-button--app'/*original-tag: 'my-button'*/]],`;
-const SUFFIX_MODULE = `const tagNames = new Set(["my-button","my-card"]);\n`;
+const SUFFIX_MODULE = `${suffixLine('')}\nconst tagNames = new Set(["my-button","my-card"]);\n`;
+// custom-suffix.js as built by 3.0.0, which read the suffix from the JSON.
+const LEGACY_SUFFIX_MODULE = `import suffix from "../custom-suffix.json" with { type: "json" };\nconst tagNames = new Set(["my-button","my-card"]);\n`;
 const LIB_FILES = {
   'components/custom-suffix.js': SUFFIX_MODULE,
   'custom-suffix.json': '""',
@@ -218,6 +221,88 @@ describe('set-custom-suffix', () => {
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('No custom-suffix.json found');
     });
+  });
+
+  describe('suffix module', () => {
+    const modulePath = (dir: string, sub: string) =>
+      path.join(dir, 'dist', sub, 'custom-suffix.js');
+
+    it('rewrites the suffix literal in every output dir, idempotently', () => {
+      const dir = createPackage(root, 'lib', {
+        ...LIB_FILES,
+        'react/custom-suffix.js': SUFFIX_MODULE,
+      });
+
+      expect(run(['--set', 'app', '--target-dir', dir]).status).toBe(0);
+      const once = ['components', 'react'].map((sub) =>
+        fs.readFileSync(modulePath(dir, sub), 'utf8'),
+      );
+      expect(run(['--set', 'app', '--target-dir', dir]).status).toBe(0);
+      const twice = ['components', 'react'].map((sub) =>
+        fs.readFileSync(modulePath(dir, sub), 'utf8'),
+      );
+
+      for (const content of once) {
+        expect(content).toBe(
+          SUFFIX_MODULE.replace(suffixLine(''), suffixLine('--app')),
+        );
+      }
+      expect(twice).toEqual(once);
+    });
+
+    it('replaces a previous suffix', () => {
+      const dir = createPackage(root, 'lib', LIB_FILES);
+
+      run(['--set', 'app', '--target-dir', dir]);
+      run(['--set', 'other', '--target-dir', dir]);
+
+      const content = fs.readFileSync(modulePath(dir, 'components'), 'utf8');
+      expect(content).toContain(suffixLine('--other'));
+      expect(content).not.toContain('--app');
+    });
+
+    it('leaves a 3.0.0 module that imports custom-suffix.json unchanged', () => {
+      const dir = createPackage(root, 'lib', {
+        ...LIB_FILES,
+        'components/custom-suffix.js': LEGACY_SUFFIX_MODULE,
+      });
+
+      const result = run(['--set', 'app', '--target-dir', dir]);
+
+      expect(result.status).toBe(0);
+      expect(fs.readFileSync(modulePath(dir, 'components'), 'utf8')).toBe(
+        LEGACY_SUFFIX_MODULE,
+      );
+      expect(readJson(path.join(dir, 'dist', 'custom-suffix.json'))).toBe(
+        '--app',
+      );
+    });
+
+    it('fails without writing anything when a module has no suffix line', () => {
+      const dir = createPackage(root, 'lib', {
+        ...LIB_FILES,
+        'react/custom-suffix.js': 'export const customSuffix = "";\n',
+      });
+
+      const result = run(['--set', 'app', '--target-dir', dir]);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('has no suffix line');
+      expect(readJson(path.join(dir, 'dist', 'custom-suffix.json'))).toBe('');
+      expect(fs.readFileSync(modulePath(dir, 'components'), 'utf8')).toBe(
+        SUFFIX_MODULE,
+      );
+    });
+
+    it.each(['app', 'my-app', 'a1'])(
+      'writes a suffix line for %j that the pattern reads back',
+      (value) => {
+        const line = suffixLine(toSuffix(value));
+        expect(SUFFIX_LINE_PATTERN.exec(line)?.groups?.value).toBe(
+          `--${value}`,
+        );
+      },
+    );
   });
 
   describe('suffix validation', () => {
