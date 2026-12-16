@@ -1,0 +1,22 @@
+/** Shared between the output target and the `set-custom-suffix` CLI. */
+
+/** Suffix config the target writes and the CLI overwrites. */
+export const SUFFIX_JSON = 'custom-suffix.json';
+/** Suffix module the target writes into every output dir. */
+export const SUFFIX_JS = 'custom-suffix.js';
+/** Directory the CLI searches when a package has no explicit one. */
+export const DEFAULT_DIST_DIR = 'dist';
+/** Prefix the CLI puts in front of the user's suffix value. */
+export const SUFFIX_PREFIX = '--';
+/**
+ * Allowed `--set` value: lowercase letters, digits and single inner hyphens.
+ * The CLI adds `--` itself, so a leading `-` is rejected.
+ */
+export const SUFFIX_VALUE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/**
+ * The line in `custom-suffix.js` that lists the library's tag names. The CLI
+ * parses it back, so the target and the CLI must agree on it.
+ */
+export const tagNamesLine = (tagNames: readonly string[]): string =>
+  `const tagNames = new Set(${JSON.stringify(tagNames)});`;
+export const TAG_NAMES_PATTERN = /const tagNames = new Set\((\[[^\]]*\])\);/;

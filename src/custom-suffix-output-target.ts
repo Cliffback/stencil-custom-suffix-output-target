@@ -1,9 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
-import {
-  CustomSuffixHelper,
-  suffixModuleFileName,
-} from './custom-suffix-utils.ts';
+import { SUFFIX_JS, tagNamesLine } from './constants.ts';
+import { getSuffixPaths } from './custom-suffix-utils.ts';
 import type {
   BuildCtxLike,
   CompilerFsLike as CompilerFs,
@@ -92,9 +90,7 @@ const createTarget = (
       return;
     }
 
-    const { outputDirs, configPath, typesPath } = new CustomSuffixHelper(
-      config,
-    );
+    const { outputDirs, configPath, typesPath } = getSuffixPaths(config);
     const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
 
     let missingExport = false;
@@ -129,7 +125,7 @@ const createTarget = (
 });
 
 /** Files Stencil generates that legitimately hold raw tag names. */
-const UNSCANNED_FILES = new Set([suffixModuleFileName, LOADER_FILE]);
+const UNSCANNED_FILES = new Set([SUFFIX_JS, LOADER_FILE]);
 
 /**
  * Lists the files of `outputDir`. Stencil's fs `readdir` reads the disk by
@@ -218,9 +214,9 @@ async function writeSuffixModule(
     runtimeImport,
     tagNames,
   );
-  await fs.writeFile(path.join(outputDir, suffixModuleFileName), suffixModule);
+  await fs.writeFile(path.join(outputDir, SUFFIX_JS), suffixModule);
   await fs.writeFile(
-    path.join(outputDir, suffixModuleFileName.replace(/\.js$/, '.d.ts')),
+    path.join(outputDir, SUFFIX_JS.replace(/\.js$/, '.d.ts')),
     suffixModuleTypes,
   );
 
@@ -251,7 +247,7 @@ export function createSuffixModule(
   return [
     `import suffix from ${JSON.stringify(configImportPath)} with { type: "json" };`,
     `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
-    `const tagNames = new Set(${JSON.stringify(tagNames)});`,
+    tagNamesLine(tagNames),
     'export const customSuffix = suffix;',
     'export const transformCustomTag = (tag) => {',
     '  if (!suffix) return tag;',
@@ -290,7 +286,7 @@ async function prependSuffixImport(
   const content = await readOptional(fs, filePath);
   if (content === undefined) return;
 
-  const suffixImport = `import "./${suffixModuleFileName}";`;
+  const suffixImport = `import "./${SUFFIX_JS}";`;
   // A banner or "use strict" may precede an earlier import.
   if (content.split('\n').some((line) => line.trim() === suffixImport)) {
     return;
