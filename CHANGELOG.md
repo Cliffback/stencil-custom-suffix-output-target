@@ -1,5 +1,31 @@
 # Changelog
 
+## [3.0.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v2.1.0...v3.0.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** --set must match ^[a-z0-9]+(-[a-z0-9]+)*$ (a leading '-' is rejected; the CLI adds '--'). The CLI updates every custom-suffix.json in the package and fails if there is none. --angular patching is strict: exit 1 and no writes if any own-tag selector stays unpatched. scripts/ is no longer published; the bin is dist/cli/set-custom-suffix.js.
+* hand-written tag name comparisons in component source (e.g. el.tagName === 'MY-TAG') are no longer rewritten; compare against transformTag('my-tag') instead. Requires compat.additionalTagTransformers.
+
+### Features
+
+* support Stencil v4 and v5 via setTagTransformer ([#59](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/59)) ([fbeb145](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/fbeb1457b8e6eca84dfe12809d0f02777905e6de))
+* warn on tag literals not routed through transformTag and add isTag helper ([#64](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/64)) ([0460250](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/0460250851b3298ab9c76acdbfc625b2c3004069))
+
+
+### Bug Fixes
+
+* **cli:** ignore comments when patching and checking Angular selectors ([#70](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/70)) ([656bcd4](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/656bcd45b24760ecaf4c314a5221e259c509c554))
+* fail on unpatched Angular selectors and tolerate whitespace ([#65](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/65)) ([56ef86f](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/56ef86fba5ba6feac025723f89ae12bae0ccc7cf))
+* **tag-literal-check:** ignore object keys and h() prop values ([#71](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/71)) ([1a349e8](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/1a349e88834d43dd4c231884a46edba85bcd15ce))
+* **tag-literal-check:** ignore Stencil 4.39 unminified defineCustomElement components block ([#69](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/69)) ([2edeba0](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/2edeba00fa4205c3365e6eec5adef1a268812fef))
+
+
+### Code Refactoring
+
+* **cli:** port set-custom-suffix to TypeScript with config discovery and suffix validation ([b2dc5a4](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/b2dc5a40f522c644b72c263d982bcb083c592f0e))
+
 ## [2.1.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v2.0.5...v2.1.0) (2026-11-12)
 
 
