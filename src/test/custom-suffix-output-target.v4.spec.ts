@@ -121,6 +121,36 @@ describe('customSuffixOutputTarget - Stencil v4', () => {
     expect(setup.compiler.fs.writeFile).not.toHaveBeenCalled();
   });
 
+  it('reports one info and writes nothing when dist is not built (--dev)', async () => {
+    useIndex(v4Index.externalRuntime);
+    (setup.config as ConfigLike).devMode = true;
+    (setup.config as ConfigLike).buildDist = false;
+    await setup.runGenerator();
+
+    expect(setup.build.diagnostics).toEqual([
+      expect.objectContaining({
+        level: 'info',
+        messageText: expect.stringMatching(/buildDist is false.*--dev --esm/),
+      }),
+    ]);
+    expect(setup.compiler.fs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it.each([true, undefined])(
+    'suffixes as usual in a dev build when buildDist is %s',
+    async (buildDist) => {
+      useIndex(v4Index.externalRuntime);
+      (setup.config as ConfigLike).devMode = true;
+      (setup.config as ConfigLike).buildDist = buildDist;
+      await setup.runGenerator();
+
+      expect(setup.fileSystem[setup.indexPath]).toBe(
+        `${SUFFIX_IMPORT}\n${v4Index.externalRuntime}`,
+      );
+      expect(setup.build.diagnostics).toEqual([]);
+    },
+  );
+
   it('warns that extras.tagNameTransform is superseded', async () => {
     useIndex(v4Index.externalRuntime);
     (setup.config as ConfigLike).extras = {
@@ -163,6 +193,13 @@ describe('customSuffixOutputTarget - Stencil v5 config', () => {
   it('does not warn about tagNameTransform when unset', async () => {
     await setup.runGenerator();
     expect(setup.build.diagnostics).toEqual([]);
+  });
+
+  it('suffixes v5 dev builds (no buildDist)', async () => {
+    (setup.config as ConfigLike).devMode = true;
+    await setup.runGenerator();
+    expect(setup.build.diagnostics).toEqual([]);
+    expect(setup.fileSystem[setup.suffixModulePath]).toBeDefined();
   });
 });
 
