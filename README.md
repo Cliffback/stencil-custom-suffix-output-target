@@ -269,6 +269,7 @@ Without this, Stencil v4 does not export `setTagTransformer` from `index.js`. Wi
 3. **v4 only:** add `export { setTagTransformer } from '@stencil/core';` to `src/index.ts` (see [Stencil v4](#stencil-v4)).
 4. **New file `<dir>/custom-suffix.js`** (plus `custom-suffix.d.ts`) is generated in each output directory. If you use `sideEffects`, add an entry for each (see [sideEffects](#-sideeffects)).
 5. **`set-custom-suffix` keeps its name and flags.** Keep the same `postinstall` script. It now updates every `custom-suffix.json` it finds in the package (not just `dist/custom-suffix.json`), rejects invalid suffixes, and fails if the library wasn't built with this target (see [Configuring the Suffix](#-configuring-the-suffix)).
+   - **Breaking for `--angular` / `--angular-dir`:** the Angular patch is now strict. If no wrapper selector matches, or a selector for one of your library's tags stays unpatched, the command exits 1 and writes no files (see [Angular Wrapper Integration](#%F0%9F%85%B0-angular-wrapper-integration)).
 6. **Check hand-written tag comparisons** (see [Hand-written tag comparisons](#hand-written-tag-comparisons)). They are no longer rewritten and fail once a suffix is set. The build warns about them (see [Tag literal check](#tag-literal-check)). Disable the warning with `customSuffixOutputTarget({ checkTagLiterals: false })`.
 7. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23 <6` (now a peer dependency).
 
