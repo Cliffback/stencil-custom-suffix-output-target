@@ -1,5 +1,9 @@
 import path from 'node:path';
-import { SUFFIX_LINE_PATTERN, suffixLine } from '../constants.ts';
+import {
+  SUFFIX_LINE_PATTERN,
+  suffixLine,
+  TAG_NAMES_PATTERN,
+} from '../constants.ts';
 import {
   customSuffixOutputTarget,
   findRuntimeExport,
@@ -10,35 +14,13 @@ import {
   typesTestData,
 } from './custom-suffix-output-target.data';
 import {
+  evaluateSuffixModule,
   mockSetup,
+  resetSuffixRegistry,
   TestComponentSetup,
 } from './custom-suffix-output-target.spec-utils.ts';
 
 const SUFFIX_IMPORT = 'import "./custom-suffix.js";';
-
-interface SuffixModuleExports {
-  transformCustomTag: (tag: string) => string;
-  tagName: (tag: string) => string;
-  isTag: (el: unknown, tag: string) => boolean;
-}
-
-/** Runs the generated module with its imports replaced by stubs. */
-function evaluateSuffixModule(
-  source: string,
-  suffix: string,
-): SuffixModuleExports {
-  if (!SUFFIX_LINE_PATTERN.test(source)) throw new Error('no suffix line');
-  const body = source
-    .replace(SUFFIX_LINE_PATTERN, suffixLine(suffix))
-    .split('\n')
-    .filter((line) => !line.startsWith('import '))
-    .join('\n')
-    .replace(/^export const /gm, 'const ');
-  return new Function(
-    'setTagTransformer',
-    `${body}\nreturn { transformCustomTag, tagName, isTag };`,
-  )(() => {}) as SuffixModuleExports;
-}
 
 describe('customSuffixOutputTarget - tag transformer module', () => {
   const setup = new TestComponentSetup({
@@ -49,28 +31,24 @@ describe('customSuffixOutputTarget - tag transformer module', () => {
 
   beforeEach(() => {
     mockSetup(setup);
+    resetSuffixRegistry();
   });
 
   it('writes a module that sets a suffixing tag transformer', async () => {
     await setup.runGenerator();
+    const source = setup.fileSystem[setup.suffixModulePath];
 
-    expect(
-      setup.fileSystem[setup.suffixModulePath],
-    ).toBe(`import { c as setTagTransformer } from "./runtime.js";
-const suffix = ""; // set by set-custom-suffix
-const tagNames = new Set(["my-component","my-button"]);
-export const customSuffix = suffix;
-export const transformCustomTag = (tag) => {
-  if (!suffix) return tag;
-  const lower = String(tag).toLowerCase();
-  return tagNames.has(lower) ? lower + suffix : tag;
-};
-export const tagName = transformCustomTag;
-export const isTag = (el, tag) => !!el && el.nodeType === 1 && el.localName === transformCustomTag(String(tag).toLowerCase());
-if (suffix) {
-  setTagTransformer(transformCustomTag);
-}
-`);
+    // The CLI (also older 3.1 releases) parses and rewrites these lines.
+    expect(source.split('\n').slice(0, 3)).toEqual([
+      'import { c as setTagTransformer, l as transformTag } from "./runtime.js";',
+      'const suffix = ""; // set by set-custom-suffix',
+      'const tagNames = new Set(["my-component","my-button"]);',
+    ]);
+    expect(SUFFIX_LINE_PATTERN.exec(source)?.groups?.value).toBe('');
+    expect(TAG_NAMES_PATTERN.exec(source)?.[1]).toBe(
+      '["my-component","my-button"]',
+    );
+    expect(source).toContain('setTagTransformer(registry.transform)');
   });
 
   it('writes types for the exported suffix and transformer', async () => {

@@ -42,10 +42,10 @@ describe('customSuffixOutputTarget - multiple standalone outputs', () => {
     await setup.runGenerator();
 
     expect(setup.fileSystem[setup.suffixModulePath]).toContain(
-      'import { c as setTagTransformer } from "./runtime.js";',
+      'import { c as setTagTransformer, l as transformTag } from "./runtime.js";',
     );
     expect(setup.fileSystem[chunked('custom-suffix.js')]).toContain(
-      'import { c as setTagTransformer } from "./runtime.js";',
+      'import { c as setTagTransformer, l as transformTag } from "./runtime.js";',
     );
   });
 

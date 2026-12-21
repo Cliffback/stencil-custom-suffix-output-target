@@ -31,6 +31,17 @@ export interface CustomSuffixOutputTargetOptions {
 }
 
 const SET_TAG_TRANSFORMER = 'setTagTransformer';
+const TRANSFORM_TAG = 'transformTag';
+/** The v4 external runtime, which exports `transformTag` but index.js does not re-export it. */
+const V4_CLIENT = '@stencil/core/internal/client';
+/**
+ * `Symbol.for` key of the registry shared by every library built with this
+ * plugin. FROZEN CONTRACT: never bump it. Libraries on different keys would
+ * each install their own transformer, and the last one would override the
+ * others again (F18). The registry shape (documented in the generated module)
+ * is append-only: add optional fields, never rename or change existing ones.
+ */
+export const REGISTRY_KEY = 'stencil-custom-suffix-output-target/registry@1';
 const INDEX_FILE = 'index.js';
 const LOADER_FILE = 'loader.js';
 
@@ -283,7 +294,17 @@ async function writeSuffixModule(
     return 'missing-export';
   }
 
-  const suffixModule = createSuffixModule(runtimeImport, tagNames, suffix);
+  const transformTagImport =
+    findRuntimeExport(indexContent, TRANSFORM_TAG) ??
+    (runtimeImport.moduleSpecifier === V4_CLIENT
+      ? { moduleSpecifier: V4_CLIENT, exportName: TRANSFORM_TAG }
+      : undefined);
+  const suffixModule = createSuffixModule(
+    runtimeImport,
+    tagNames,
+    suffix,
+    transformTagImport,
+  );
   await fs.writeFile(path.join(outputDir, SUFFIX_JS), suffixModule);
   await fs.writeFile(
     path.join(outputDir, SUFFIX_JS.replace(/\.js$/, '.d.ts')),
@@ -305,29 +326,100 @@ async function writeSuffixModule(
   return undefined;
 }
 
+/**
+ * Builds `custom-suffix.js`. Libraries built with this plugin can share one
+ * Stencil runtime, which keeps only the last transformer set. So each module
+ * registers its tags in a global registry and installs one shared transformer
+ * that knows the tags of every registered library. If the runtime exports
+ * `transformTag`, the module also warns once when a foreign transformer has
+ * replaced the shared one.
+ *
+ * The suffix and tag-name lines must stay byte-compatible with
+ * `SUFFIX_LINE_PATTERN` and `TAG_NAMES_PATTERN`, which the CLI parses.
+ */
 export function createSuffixModule(
   runtimeImport: RuntimeExport,
   tagNames: string[],
   suffix = '',
+  transformTagImport?: RuntimeExport,
 ): string {
-  const binding =
-    runtimeImport.exportName === SET_TAG_TRANSFORMER
-      ? SET_TAG_TRANSFORMER
-      : `${runtimeImport.exportName} as ${SET_TAG_TRANSFORMER}`;
+  const as = (exportName: string, local: string) =>
+    exportName === local ? local : `${exportName} as ${local}`;
+  const bindings = new Map([
+    [
+      runtimeImport.moduleSpecifier,
+      [as(runtimeImport.exportName, SET_TAG_TRANSFORMER)],
+    ],
+  ]);
+  if (transformTagImport) {
+    const binding = as(transformTagImport.exportName, TRANSFORM_TAG);
+    const existing = bindings.get(transformTagImport.moduleSpecifier);
+    if (existing) existing.push(binding);
+    else bindings.set(transformTagImport.moduleSpecifier, [binding]);
+  }
+  const imports = [...bindings].map(
+    ([specifier, names]) =>
+      `import { ${names.join(', ')} } from ${JSON.stringify(specifier)};`,
+  );
   return [
-    `import { ${binding} } from ${JSON.stringify(runtimeImport.moduleSpecifier)};`,
+    ...imports,
     suffixLine(suffix),
     tagNamesLine(tagNames),
     'export const customSuffix = suffix;',
     'export const transformCustomTag = (tag) => {',
     '  if (!suffix) return tag;',
+    '  check();',
     '  const lower = String(tag).toLowerCase();',
-    '  return tagNames.has(lower) ? lower + suffix : tag;',
+    '  // Resolved through the registry, so a tag another library registered first',
+    '  // gives what is actually rendered.',
+    '  return tagNames.has(lower) ? registry.transform(lower) : tag;',
     '};',
     'export const tagName = transformCustomTag;',
     'export const isTag = (el, tag) => !!el && el.nodeType === 1 && el.localName === transformCustomTag(String(tag).toLowerCase());',
-    'if (suffix) {',
-    `  ${SET_TAG_TRANSFORMER}(transformCustomTag);`,
+    '// Libraries built with this plugin may share one runtime, which keeps only the last',
+    '// transformer set. They share this registry and all install its transformer.',
+    '// Frozen contract shared by every 3.x library. Only add optional fields; never',
+    '// change these or the key, or libraries split up and override each other again:',
+    '//   libs: Map<id, { tags: Map<tag, suffixedTag>, check?: (force) => void }>',
+    '//     id is the JSON tag list: a reload replaces its entry, another version of',
+    '//     a library with a different tag list is a separate entry.',
+    '//   transform: (tag) => string, a pure lookup over libs (first entry with the',
+    '//     lowercase tag wins, unknown tags unchanged), so any version behaves the same.',
+    `const key = Symbol.for(${JSON.stringify(REGISTRY_KEY)});`,
+    'const root = typeof globalThis === "object" ? globalThis : self;',
+    'const registry = root[key] || (root[key] = { libs: new Map(), transform: (tag) => {',
+    '  const lower = String(tag).toLowerCase();',
+    '  for (const lib of root[key].libs.values()) if (lib.tags.has(lower)) return lib.tags.get(lower);',
+    '  return tag;',
+    '} });',
+    'const probe = [...tagNames][0];',
+    transformTagImport
+      ? `const runtimeTransform = () => { try { return ${TRANSFORM_TAG}(probe); } catch (e) {} };`
+      : 'const runtimeTransform = () => undefined;',
+    '// Detects a foreign transformer. Bounded: stops after one warning or three passing',
+    '// checks; every new registration re-runs it once (force).',
+    'let warned = false;',
+    'let passes = 0;',
+    'function check(force) {',
+    '  try {',
+    '    if (warned || !suffix || !probe || (!force && passes >= 3)) return;',
+    '    const actual = runtimeTransform();',
+    '    if (actual === undefined || actual === registry.transform(probe)) { passes++; return; }',
+    '    warned = true;',
+    '    console.warn("[custom-suffix] Another tag transformer replaced the one for \\"" + probe + suffix + "\\" in a shared Stencil runtime, so the tags of this library are not suffixed. Build it with externalRuntime: false to give it its own runtime.");',
+    '  } catch (e) {}',
+    '}',
+    'if (suffix && probe) {',
+    '  const id = JSON.stringify([...tagNames]);',
+    '  const tags = new Map([...tagNames].map((t) => [t, t + suffix]));',
+    '  for (const [other, lib] of registry.libs) {',
+    '    const dup = other !== id && [...tagNames].find((t) => lib.tags.has(t) && lib.tags.get(t) !== tags.get(t));',
+    '    try { if (dup) console.warn("[custom-suffix] \\"" + dup + "\\" is registered by two libraries with different suffixes. The first one wins: \\"" + lib.tags.get(dup) + "\\" is rendered and returned by tagName() and isTag() of both."); } catch (e) {}',
+    '  }',
+    '  registry.libs.set(id, { tags, check });',
+    '  // Skip if another plugin library already installed the shared transformer (v4 warns on every call).',
+    `  if (runtimeTransform() !== registry.transform(probe)) ${SET_TAG_TRANSFORMER}(registry.transform);`,
+    '  Promise.resolve().then(() => { for (const lib of registry.libs.values()) if (lib.check) lib.check(true); });',
     '}',
     '',
   ].join('\n');
