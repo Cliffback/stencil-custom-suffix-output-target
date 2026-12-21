@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.1.0...v3.2.0) (2026-12-21)
+
+
+### Features
+
+* share one tag transformer between libraries on a common Stencil runtime and warn when a foreign transformer replaces it ([#77](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/77)) ([5a3f64f](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/5a3f64fe0fdbdeb98c240c1812ebe9886a68a345))
+
 ## [3.1.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.0.0...v3.1.0) (2026-12-16)
 
 
