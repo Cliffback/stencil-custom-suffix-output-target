@@ -37,7 +37,7 @@ const majors: Major[] = [
     missingIndex: v4TestData.missing,
     component: v4TestData.component,
     runtimeImport:
-      'import { setTagTransformer } from "@stencil/core/internal/client";',
+      'import { setTagTransformer, transformTag } from "@stencil/core/internal/client";',
   },
   {
     name: 'v5',
@@ -46,7 +46,8 @@ const majors: Major[] = [
     index: standaloneTestData.index,
     missingIndex: standaloneTestData.missingSetTagTransformer,
     component: standaloneTestData.component,
-    runtimeImport: 'import { c as setTagTransformer } from "./runtime.js";',
+    runtimeImport:
+      'import { c as setTagTransformer, l as transformTag } from "./runtime.js";',
   },
 ];
 

@@ -70,7 +70,7 @@ describe('customSuffixOutputTarget - Stencil v4', () => {
     await setup.runGenerator();
 
     expect(setup.fileSystem[setup.suffixModulePath]).toContain(
-      'import { setTagTransformer } from "@stencil/core/internal/client";',
+      'import { setTagTransformer, transformTag } from "@stencil/core/internal/client";',
     );
     expect(setup.fileSystem[setup.indexPath]).toBe(
       `${SUFFIX_IMPORT}\n${v4Index.externalRuntime}`,

@@ -7,6 +7,7 @@ export const config: Config = {
   outputTargets: [
     { type: 'standalone', dir: 'dist/a' },
     { type: 'standalone', dir: 'dist/b', minify: true },
+    { type: 'standalone', dir: 'dist/ext', externalRuntime: true },
     customSuffixOutputTarget(),
   ],
   // biome-ignore lint/suspicious/noExplicitAny: v5 Config type is absent when typechecked against v4

@@ -108,6 +108,19 @@ else
   expect_suffix ""
   npx --no-install set-custom-suffix --set "$SUFFIX_ARG" --target-dir .
   echo "::endgroup::"
+
+  # A second library with q-* tags and its own suffix. Its externalRuntime
+  # output shares the Stencil runtime with the first one on one page.
+  echo "::group::Second library sharing the runtime"
+  SECOND="$(mktemp -d)"
+  trap 'rm -rf "$PACK_DIR" "$SECOND"' EXIT
+  cp -r "$PROBE/src" "$PROBE/stencil.config.ts" "$PROBE/tsconfig.json" "$PROBE/package.json" "$SECOND/"
+  ln -s "$PROBE/node_modules" "$SECOND/node_modules"
+  find "$SECOND/src" -type f -exec sed -i -e 's/p-parent/q-parent/g' -e 's/p-child/q-child/g' -e 's/PParent/QParent/g' -e 's/PChild/QChild/g' {} +
+  for f in "$SECOND"/src/components/p-*.tsx; do mv "$f" "$(dirname "$f")/q-$(basename "$f" | cut -c3-)"; done
+  sed -i "s/namespace: 'probe'/namespace: 'probeq'/" "$SECOND/stencil.config.ts"
+  (cd "$SECOND" && npx --no-install stencil build && npx --no-install set-custom-suffix --set "${SUFFIX_ARG}q" --target-dir .)
+  echo "::endgroup::"
 fi
 
 echo "::group::Playwright smoke test"
@@ -115,6 +128,6 @@ cd "$INTEGRATION"
 if [ ! -d node_modules/@playwright/test ]; then
   npm ci --no-audit --no-fund
 fi
-PROBE_DIR="$PROBE" STENCIL_MAJOR="$major" TAG_SUFFIX="--$SUFFIX_ARG" \
+PROBE_DIR="$PROBE" SECOND_DIR="${SECOND:-}" STENCIL_MAJOR="$major" TAG_SUFFIX="--$SUFFIX_ARG" \
   npx --no-install playwright test
 echo "::endgroup::"

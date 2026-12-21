@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { target } from '../custom-suffix-output-target';
+import { SUFFIX_LINE_PATTERN, suffixLine } from '../constants.ts';
+import { REGISTRY_KEY, target } from '../custom-suffix-output-target';
 import type { CustomSuffixOutputTargetOptions } from '../custom-suffix-output-target.ts';
 import type { ConfigLike, CustomOutputTarget } from '../stencil-types.ts';
 import {
@@ -128,3 +129,49 @@ export const mockSetup = (setup: TestComponentSetup) => {
     diagnostics: [],
   };
 };
+
+export interface SuffixModuleExports {
+  transformCustomTag: (tag: string) => string;
+  tagName: (tag: string) => string;
+  isTag: (el: unknown, tag: string) => boolean;
+}
+
+/** A fake Stencil runtime: one transformer slot, like the real one. */
+export class FakeRuntime {
+  transformer: ((tag: string) => string) | undefined;
+  setCalls = 0;
+  setTagTransformer = (transformer: (tag: string) => string): void => {
+    this.setCalls++;
+    this.transformer = transformer;
+  };
+  transformTag = (tag: string): string =>
+    this.transformer ? this.transformer(tag) : tag;
+}
+
+/**
+ * Runs a generated `custom-suffix.js` with its imports replaced by the given
+ * fake runtime. The suffix is rewritten the way the CLI does it.
+ */
+export function evaluateSuffixModule(
+  source: string,
+  suffix: string,
+  runtime: FakeRuntime = new FakeRuntime(),
+): SuffixModuleExports {
+  if (!SUFFIX_LINE_PATTERN.test(source)) throw new Error('no suffix line');
+  const body = source
+    .replace(SUFFIX_LINE_PATTERN, () => suffixLine(suffix))
+    .split('\n')
+    .filter((line) => !line.startsWith('import '))
+    .join('\n')
+    .replace(/^export const /gm, 'const ');
+  return new Function(
+    'setTagTransformer',
+    'transformTag',
+    `${body}\nreturn { transformCustomTag, tagName, isTag };`,
+  )(runtime.setTagTransformer, runtime.transformTag) as SuffixModuleExports;
+}
+
+/** Removes the registry the generated modules share on `globalThis`. */
+export function resetSuffixRegistry(): void {
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for(REGISTRY_KEY)];
+}
