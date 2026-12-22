@@ -44,7 +44,8 @@
     },
     {
       "includes": [
-        "src/test/tag-literal-check.data.ts"
+        "src/test/tag-literal-check.data.ts",
+        "src/test/require-transform-tag.spec.ts"
       ],
       "linter": {
         "rules": {

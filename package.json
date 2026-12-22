@@ -4,6 +4,18 @@
   "description": "",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./eslint-plugin": {
+      "types": "./dist/eslint/index.d.ts",
+      "default": "./dist/eslint/index.js"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
   "type": "module",
   "scripts": {
     "build": "tsc",
@@ -38,11 +50,20 @@
     "@biomejs/biome": "2.2.2",
     "@stencil/core": "5.0.0-rc.23",
     "@types/jest": "^30.0.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^10.17.0",
     "jest": "^30.0.2",
+    "oxlint": "^1.99.0",
     "semantic-release": "^24.2.9",
     "ts-jest": "^29.4.0"
   },
   "peerDependencies": {
-    "@stencil/core": ">=4.39.0 <5 || >=5.0.0-rc.23 <6"
+    "@stencil/core": ">=4.39.0 <5 || >=5.0.0-rc.23 <6",
+    "eslint": ">=9"
+  },
+  "peerDependenciesMeta": {
+    "eslint": {
+      "optional": true
+    }
   }
 }
