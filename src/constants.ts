@@ -9,10 +9,13 @@ export const DEFAULT_DIST_DIR = 'dist';
 /** Prefix the CLI puts in front of the user's suffix value. */
 export const SUFFIX_PREFIX = '--';
 /**
- * Allowed `--set` value: lowercase letters, digits and single inner hyphens.
+ * Allowed `--set` value: lowercase letters, digits, underscores and single
+ * inner hyphens. `_` is valid in custom element names (PCENChar) and in CSS
+ * identifiers; `.` and uppercase stay rejected (`.` would break CSS selectors,
+ * uppercase is invalid in custom element names).
  * The CLI adds `--` itself, so a leading `-` is rejected.
  */
-export const SUFFIX_VALUE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SUFFIX_VALUE_PATTERN = /^[a-z0-9_]+(?:-[a-z0-9_]+)*$/;
 /**
  * The line in `custom-suffix.js` that lists the library's tag names. The CLI
  * parses it back, so the target and the CLI must agree on it.
@@ -29,7 +32,7 @@ export const SUFFIX_LINE_COMMENT = '// set by set-custom-suffix';
 export const suffixLine = (suffix: string): string =>
   `const suffix = ${JSON.stringify(suffix)}; ${SUFFIX_LINE_COMMENT}`;
 export const SUFFIX_LINE_PATTERN =
-  /^const suffix = "(?<value>[a-z0-9-]*)"; \/\/ set by set-custom-suffix$/m;
+  /^const suffix = "(?<value>[a-z0-9_-]*)"; \/\/ set by set-custom-suffix$/m;
 /**
  * The JSON import of `custom-suffix.js` files built by 3.0.0. The CLI leaves
  * those modules alone, since they read the suffix from `custom-suffix.json`.
