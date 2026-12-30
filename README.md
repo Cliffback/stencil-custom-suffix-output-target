@@ -289,7 +289,7 @@ Set it with the `set-custom-suffix` script, for example in your project's `packa
 
 The script:
 - adds `--` itself, so `--set your-suffix` gives tags like `my-button--your-suffix`;
-- accepts only lowercase letters and digits, optionally separated by single hyphens (`app`, `my-app2`). This is a deliberate subset of the characters the custom element name spec allows (PCENChar). Anything else (uppercase, spaces, a leading or trailing `-`, `--`) is rejected with exit code 1;
+- accepts only lowercase letters, digits and underscores, optionally separated by single hyphens (`app`, `my-app2`, `my_app`). This is a deliberate subset of the characters the custom element name spec allows (PCENChar), limited to characters that are also safe in CSS selectors. Anything else (uppercase, `.`, spaces, a leading or trailing `-`, `--`) is rejected with exit code 1;
 - rewrites the suffix line in every `custom-suffix.js` and updates every `custom-suffix.json` under the package directory (skipping `node_modules` and dot dirs), and fails if there is no `custom-suffix.json`. Re-running with the same suffix changes nothing;
 - also handles libraries built with 3.0.0, whose `custom-suffix.js` imports `custom-suffix.json`: there only the JSON is updated. A `custom-suffix.js` in neither format makes it fail;
 - checks everything first, including the Angular patch below, and writes nothing if any check fails.

@@ -294,7 +294,7 @@ describe('set-custom-suffix', () => {
       );
     });
 
-    it.each(['app', 'my-app', 'a1'])(
+    it.each(['app', 'my-app', 'a1', 'my_app'])(
       'writes a suffix line for %j that the pattern reads back',
       (value) => {
         const line = suffixLine(toSuffix(value));
@@ -306,16 +306,27 @@ describe('set-custom-suffix', () => {
   });
 
   describe('suffix validation', () => {
-    it.each(['app', 'my-app', 'a1', '2'])('accepts %j', (value) => {
-      expect(toSuffix(value)).toBe(`--${value}`);
-    });
-
-    it.each(['', '-x', 'x-', 'a--b', 'App', 'my app', 'a"b', 'a\\b', 'a_b'])(
-      'rejects %j',
+    it.each(['app', 'my-app', 'a1', '2', 'my_app', 'a_b-c'])(
+      'accepts %j',
       (value) => {
-        expect(() => toSuffix(value)).toThrow(CliError);
+        expect(toSuffix(value)).toBe(`--${value}`);
       },
     );
+
+    it.each([
+      '',
+      '-x',
+      'x-',
+      'a--b',
+      'App',
+      'my app',
+      'a"b',
+      'a\\b',
+      'my.app',
+      'MyApp',
+    ])('rejects %j', (value) => {
+      expect(() => toSuffix(value)).toThrow(CliError);
+    });
 
     it('explains a leading "-"', () => {
       expect(() => toSuffix('-x')).toThrow(/CLI adds "--" itself/);

@@ -87,7 +87,7 @@ export function toSuffix(value: string): string {
       ? ` Leave out the leading "-": the CLI adds "${SUFFIX_PREFIX}" itself.`
       : '';
     throw new CliError(
-      `Invalid suffix ${JSON.stringify(value)}: use lowercase letters and digits, optionally separated by single hyphens (e.g. "app" or "my-app").${hint}`,
+      `Invalid suffix ${JSON.stringify(value)}: use lowercase letters, digits and underscores, optionally separated by single hyphens (e.g. "app", "my-app" or "my_app").${hint}`,
     );
   }
   return `${SUFFIX_PREFIX}${value}`;
