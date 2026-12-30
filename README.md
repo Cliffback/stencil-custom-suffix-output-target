@@ -20,6 +20,7 @@
 - [🅰 Angular Wrapper Integration](#%F0%9F%85%B0-angular-wrapper-integration)
 - [🔃 Updating Tag Names](#-updating-tag-names)
 - [❗ Limitations](#-limitations)
+- [🔍 Lint Rule: `require-transform-tag`](#-lint-rule-require-transform-tag)
 - [❓ FAQ](#-faq)
 
 ---
@@ -370,6 +371,82 @@ import { transformTag } from '@stencil/core';
 
 if (el.tagName.toLowerCase() === transformTag('my-tag')) { /* ... */ }
 ```
+
+---
+
+## 🔍 Lint Rule: `require-transform-tag`
+
+The package ships an ESLint plugin, also loadable as an oxlint JS plugin, with one rule: `require-transform-tag`. It flags tag names from your library that Stencil won't add the suffix to (see [Hand-written tag comparisons](#hand-written-tag-comparisons)).
+
+**Why:** Stencil only rewrites tag names in h()/JSX, bare `document.createElement(...)`, bare `customElements.get|define|whenDefined(...)`, and plain string-literal selectors in `querySelector`/`querySelectorAll`/`closest`. Other hand-written tag names keep the unsuffixed name. This fails silently, and only when a suffix is set.
+
+**What it checks:**
+
+| Position | Example | Fix |
+| --- | --- | --- |
+| `tagName` / `nodeName` comparisons (`===`, `!==`, `==`, `!=`, either side, optional chaining) and `switch` cases | `el.tagName === 'MY-X'` | `el.tagName === transformTag('my-x').toUpperCase()` |
+| `tagName` / `nodeName` compared with a lowercase or mixed-case literal | `el.tagName === 'my-x'` | report only: it never matches, because HTML `tagName`/`nodeName` is uppercase |
+| `localName` comparisons | `el.localName === 'my-x'` | `el.localName === transformTag('my-x')` |
+| `matches` / `webkitMatchesSelector` | `el.matches('my-x')` | `el.matches(transformTag('my-x'))` |
+| `createElement` / `customElements.*` on anything other than the bare globals | `el.ownerDocument.createElement('my-x')` | `...createElement(transformTag('my-x'))` |
+| `define` / `whenDefined` on a receiver other than the bare `customElements` global whose name looks like a registry (`customElements` or contains `registry`, any case), or with a tag listed in `componentsDts` | `registry.define('my-x', X)` | `registry.define(transformTag('my-x'), X)` |
+| Functions listed in `helpers` (string or array arguments; the literal's case is kept) | `isInside(e, ['MY-X'])` | `isInside(e, [transformTag('my-x').toUpperCase()])` |
+| `querySelector` / `querySelectorAll` / `closest`, **only** for tag names built at runtime | ``el.closest(`my-${kind}`)`` | report only |
+
+- The fix adds `transformTag` to your `@stencil/core` import, or reuses an existing import: named, aliased (`tt('my-x')`) or namespace (`import * as S` → `S.transformTag('my-x')`, no import added).
+- A new import goes after the last import, so `eslint-disable-next-line` comments above imports keep their target. In a file without imports it goes after the directive prologue (`'use strict'`) and after a leading license header (`/*!` or `@license`) or block comment followed by a blank line, but before a JSDoc attached to the first statement and before a leading `eslint-disable-next-line` line comment.
+- If the `transformTag` binding (or the name the new import would use) is shadowed where the tag is used, the problem is reported without a fix.
+- Selectors with more than a tag name (`'my-x > div'`) are reported without a fix.
+- Tag names built at runtime (template literals with expressions, `'my-' + kind`) in these positions are reported without a fix. Wrap the full tag name: ``transformTag(`my-${kind}`)``.
+- `get` on a custom registry (`registry.get('my-x')`) is not reported, to avoid false positives on `Map#get` and similar; only `customElements.get` reached through a property (`window.customElements.get`) is. Wrap those by hand.
+- `componentsDts` is re-read when the file's modification time changes, so long-running lint servers pick up new tags after a rebuild.
+- Code already inside `transformTag(...)` (named, aliased or namespace import of `@stencil/core`; a local function named `transformTag` doesn't count) and strings outside these positions (ids such as ``my-listbox-${n}``) are not reported.
+
+**Options** (`prefix` or `componentsDts` is required):
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `prefix` | `string \| string[]` | Tag prefixes, matched case-insensitively (e.g. `"my-"`). |
+| `componentsDts` | `string` | Path to Stencil's generated `components.d.ts`, resolved from the lint working directory. Only tags in its `HTMLElementTagNameMap` are reported. If the file doesn't exist (e.g. before the first build), the rule falls back to `prefix`. If `prefix` isn't set either, it reports a configuration error. Without `prefix`, the prefixes for runtime-built names come from the tag list (text up to and including the first `-`). |
+| `helpers` | `string[]` | Function names whose arguments are tag names. Default `[]`. |
+
+**ESLint (flat config):**
+
+```js
+// eslint.config.js
+import customSuffix from 'stencil-custom-suffix-output-target/eslint-plugin';
+
+export default [
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    plugins: { 'custom-suffix': customSuffix },
+    rules: {
+      'custom-suffix/require-transform-tag': [
+        'error',
+        { componentsDts: 'src/components.d.ts', prefix: 'my-' },
+      ],
+    },
+  },
+];
+```
+
+**oxlint:**
+
+```json
+{
+  "jsPlugins": ["stencil-custom-suffix-output-target/eslint-plugin"],
+  "rules": {
+    "stencil-custom-suffix-output-target/require-transform-tag": [
+      "error",
+      { "componentsDts": "src/components.d.ts", "prefix": "my-" }
+    ]
+  }
+}
+```
+
+Every fix that needs the import carries it, so a suppressed or skipped fix never leaves the others without the import. ESLint merges and re-runs fixes until the file is stable, so one `eslint --fix` fixes everything. oxlint applies fixes in a single pass and drops overlapping ones: in a file without the import, each `oxlint --fix` run applies one fix (plus the import). Run it again, or add `import { transformTag } from '@stencil/core'` first, after which all fixes apply in one run.
+
+**Types:** the plugin's `.d.ts` files import types from `eslint`, which is an optional peer dependency. If you use the plugin from TypeScript without `eslint` installed (e.g. oxlint only), enable `skipLibCheck` or install `eslint` (types only). The plugin is exported as `stencil-custom-suffix-output-target/eslint-plugin`; the compiled files are also reachable through the `./dist/*` export, but that path is not a stable API.
 
 ---
 
