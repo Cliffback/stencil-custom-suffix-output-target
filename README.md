@@ -99,14 +99,26 @@ Outside component source (framework wrappers, app code importing the built libra
 After each build, the output target scans the `.js` files of every output directory (except `custom-suffix.js` and `loader.js`) for string literals equal to one of the library's own tag names, in lowercase or UPPERCASE, and emits one warning per file. The path is relative to the Stencil `rootDir`:
 
 ```
-[ WARN ] dist/components/my-tag.js: tag name literal 'MY-OTHER' is not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-other') from @stencil/core, or isTag(el, 'my-other') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('my-other') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.
+[ WARN ] dist/components/my-tag.js: tag name literal 'MY-OTHER' is not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-other') from @stencil/core, or isTag(el, 'my-other') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('my-other') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: 'off'.
 ```
 
 Ignored, because Stencil handles them: arguments to Stencil runtime functions (`transformTag(...)`, `h(...)`, under any minified name), the component meta tuple passed to `proxyCustomElement`, and the generated `['my-tag', ...].forEach(...)` block of `defineCustomElement`. Also ignored: object keys (class maps such as `{ 'my-tag': true }`) and attribute values in the props of `h()` (`class: 'my-tag'`, slot `name: 'my-tag'`, `id: 'my-tag'`). Because object keys are exempt, lookup maps keyed by tag (`({ 'MY-TAG': fn })[el.tagName]`) are not reported either.
 
 Arguments to your own helpers (`isTag(el, 'my-tag')` from your own code, `findInPath(event, ['my-tag'])`) are still reported, because the check cannot tell whether the helper applies `transformTag`. Prefer passing the transformed tag at the call site, e.g. `isTag(el, transformTag('my-tag'))`: arguments to `transformTag` are already ignored. This assumes the helper compares the value as given, or transforms idempotently like the generated `isTag`. If you can't change the call site, turn the check off. Not detected: tag names built at runtime (`'MY-' + name`), mixed case (`'My-Tag'`), tags inside longer strings (`'my-tag > a'`, `'my-tag, div'`) and tags of other libraries. The check prefers no false positives over catching everything.
 
-Turn it off with `customSuffixOutputTarget({ checkTagLiterals: false })`.
+Configure it with the `checkTagLiterals` option:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `checkTagLiterals` | `'warn' \| 'error' \| 'off'` | `'warn'` | `'warn'` reports build warnings. `'error'` reports build errors, so `stencil build` exits non-zero. `'off'` skips the scan. `true`/`false` are deprecated aliases of `'warn'`/`'off'`. Any other value throws a config error. |
+
+Recommended: use `'error'` in CI, so new untransformed tag literals fail the build, and combine it with the [`require-transform-tag` lint rule](#-lint-rule-require-transform-tag), which catches them in source with autofixes before the build:
+
+```ts
+customSuffixOutputTarget({
+  checkTagLiterals: process.env.CI ? 'error' : 'warn',
+});
+```
 
 ---
 
@@ -265,7 +277,7 @@ Without this, Stencil v4 does not export `setTagTransformer` from `index.js`. Wi
 4. **New file `<dir>/custom-suffix.js`** (plus `custom-suffix.d.ts`) is generated in each output directory. If you use `sideEffects`, add an entry for each (see [sideEffects](#-sideeffects)).
 5. **`set-custom-suffix` keeps its name and flags.** Keep the same `postinstall` script. It now updates every `custom-suffix.json` it finds in the package (not just `dist/custom-suffix.json`), rejects invalid suffixes, and fails if the library wasn't built with this target (see [Configuring the Suffix](#-configuring-the-suffix)).
    - **Breaking for `--angular` / `--angular-dir`:** the Angular patch is now strict. If no wrapper selector matches, or a selector for one of your library's tags stays unpatched, the command exits 1 and writes no files (see [Angular Wrapper Integration](#%F0%9F%85%B0-angular-wrapper-integration)).
-6. **Check hand-written tag comparisons** (see [Hand-written tag comparisons](#hand-written-tag-comparisons)). They are no longer rewritten and fail once a suffix is set. The build warns about them (see [Tag literal check](#tag-literal-check)). Disable the warning with `customSuffixOutputTarget({ checkTagLiterals: false })`.
+6. **Check hand-written tag comparisons** (see [Hand-written tag comparisons](#hand-written-tag-comparisons)). They are no longer rewritten and fail once a suffix is set. The build warns about them (see [Tag literal check](#tag-literal-check)). Disable the warning with `customSuffixOutputTarget({ checkTagLiterals: 'off' })`.
 7. Make sure `@stencil/core` satisfies `>=4.39.0 <5 || >=5.0.0-rc.23 <6` (now a peer dependency).
 
 ### From 3.0.0 to later 3.x

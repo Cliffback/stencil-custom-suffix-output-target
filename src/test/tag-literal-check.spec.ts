@@ -266,7 +266,7 @@ describe('formatTagLiteralWarning', () => {
         literals: ['P-CHILD', 'p-bad'],
       }),
     ).toBe(
-      "dist/a/p-bad.js: tag name literals 'P-CHILD', 'p-bad' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('p-child') from @stencil/core, or isTag(el, 'p-child') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('p-child') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.",
+      "dist/a/p-bad.js: tag name literals 'P-CHILD', 'p-bad' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('p-child') from @stencil/core, or isTag(el, 'p-child') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('p-child') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: 'off'.",
     );
   });
 });

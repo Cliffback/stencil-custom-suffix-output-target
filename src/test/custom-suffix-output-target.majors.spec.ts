@@ -165,6 +165,36 @@ describe.each(majors)('customSuffixOutputTarget - Stencil $name', (major) => {
     ]);
     expect(setup.compiler.fs.writeFile).not.toHaveBeenCalled();
   });
+
+  describe('checkTagLiterals', () => {
+    const addLiteral = () => {
+      setup.fileSystem[setup.fullPath] =
+        `${major.component}\nexport const f=(e)=>e.tagName==="MY-BUTTON";`;
+    };
+    const literalDiagnostics = () =>
+      (setup.build.diagnostics as { level: string; messageText: string }[])
+        .filter((d) => d.messageText.includes("'MY-BUTTON'"))
+        .map((d) => d.level);
+
+    it.each([
+      [undefined, ['warn']],
+      ['warn', ['warn']],
+      [true, ['warn']],
+      ['error', ['error']],
+      ['off', []],
+      [false, []],
+    ] as const)(`${major.name}: %p reports %p`, async (mode, levels) => {
+      addLiteral();
+      await setup.runGenerator({ checkTagLiterals: mode });
+      expect(literalDiagnostics()).toEqual(levels);
+    });
+
+    it(`${major.name}: 'error' still writes the suffix module`, async () => {
+      addLiteral();
+      await setup.runGenerator({ checkTagLiterals: 'error' });
+      expect(setup.fileSystem[setup.suffixModulePath]).toBeDefined();
+    });
+  });
 });
 
 describe('customSuffixOutputTarget - Stencil v4 with two dist-custom-elements dirs', () => {
