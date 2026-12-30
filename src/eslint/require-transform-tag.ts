@@ -227,15 +227,34 @@ function calleeName(callee: Node): string | null {
 /** Registry methods flagged on any receiver other than the bare `customElements` global. `get` is excluded: `Map#get` is too common. */
 const REGISTRY_WRITE_METHODS = new Set(['define', 'whenDefined']);
 
+const REGISTRY_NAME = /registry/i;
+
+function receiverName(object: Node): string | null {
+  if (object.type === 'Identifier') return object.name;
+  if (object.type === 'MemberExpression') return propertyName(object);
+  return null;
+}
+
+/** `registry`, `this.myRegistry`, `window.customElements`: receivers that look like a custom element registry. */
+function looksLikeRegistry(object: Node): boolean {
+  const name = receiverName(object);
+  return (
+    name !== null && (name === 'customElements' || REGISTRY_NAME.test(name))
+  );
+}
+
 function isUncoveredGlobalCall(
   callee: MemberExpression,
   method: string,
+  isKnownTagArgument: boolean,
 ): boolean {
   const owner = GLOBAL_ONLY_METHODS.get(method);
   if (!owner) return false;
   const object = unwrapChain(callee.object);
-  if (REGISTRY_WRITE_METHODS.has(method))
-    return object.type !== 'Identifier' || object.name !== owner;
+  if (REGISTRY_WRITE_METHODS.has(method)) {
+    if (object.type === 'Identifier' && object.name === owner) return false;
+    return isKnownTagArgument || looksLikeRegistry(object);
+  }
   if (object.type === 'Identifier')
     return object.name !== owner && owner === 'document';
   if (owner === 'document') return true;
@@ -298,9 +317,20 @@ function isDirective(statement: Node): boolean {
   );
 }
 
-/** A file-top block comment (license, file JSDoc); line comments may be directives for the next line. */
-function isHeaderComment(comment: Comment): boolean {
-  return comment.type === 'Block' && !DISABLE_NEXT_LINE.test(comment.value);
+const LICENSE_COMMENT = /^!|@license\b/;
+const BLANK_LINE_AFTER = /^[^\S\n]*\n[^\S\n]*(?:\n|$)/;
+
+/**
+ * A file-top block comment: a license (`/*!`, `@license`) or a block comment followed by a blank line.
+ * A block comment directly above the first statement (its JSDoc) stays attached to it; line comments may be
+ * directives for the next line.
+ */
+function isHeaderComment(comment: Comment, sourceCode: SourceCode): boolean {
+  if (comment.type !== 'Block' || DISABLE_NEXT_LINE.test(comment.value))
+    return false;
+  if (LICENSE_COMMENT.test(comment.value)) return true;
+  const end = comment.range?.[1];
+  return end !== undefined && BLANK_LINE_AFTER.test(sourceCode.text.slice(end));
 }
 
 /** End of the leading block comments before the first statement, or undefined when there are none. */
@@ -312,7 +342,7 @@ function headerCommentEnd(
   if (!first) return undefined;
   let end: number | undefined;
   for (const comment of sourceCode.getCommentsBefore(first)) {
-    if (!isHeaderComment(comment)) break;
+    if (!isHeaderComment(comment, sourceCode)) break;
     end = comment.range?.[1];
   }
   return end;
@@ -324,8 +354,10 @@ function newImportFix(
   fixer: Rule.RuleFixer,
 ): Rule.Fix {
   const statement = `import { ${TRANSFORM_TAG} } from '${STENCIL_CORE}';`;
-  const firstImport = program.body.find((s) => s.type === 'ImportDeclaration');
-  if (firstImport) return fixer.insertTextBefore(firstImport, `${statement}\n`);
+  const lastImport = program.body
+    .filter((s) => s.type === 'ImportDeclaration')
+    .pop();
+  if (lastImport) return fixer.insertTextAfter(lastImport, `\n${statement}`);
   const firstNonDirective = program.body.findIndex((s) => !isDirective(s));
   const prologueLength =
     firstNonDirective === -1 ? program.body.length : firstNonDirective;
@@ -453,6 +485,12 @@ export const requireTransformTag: Rule.RuleModule = {
       return prefixes.some((prefix) => leading.startsWith(prefix));
     }
 
+    /** True when the argument is a literal listed in componentsDts. */
+    function isKnownTag(argument: Node): boolean {
+      const value = plainStringValue(argument);
+      return value !== null && tags !== null && tags.has(value.toLowerCase());
+    }
+
     function matchingDynamicPrefix(node: Node): string | null {
       const lead = dynamicLeadingText(node)?.toLowerCase();
       if (lead === undefined) return null;
@@ -462,6 +500,18 @@ export const requireTransformTag: Rule.RuleModule = {
     const sourceCode = context.sourceCode;
     const bindings = stencilBindings(program);
     const existingCallee = transformTagCallee(bindings);
+
+    /** True when the identifier `transformTag` would be emitted as resolves to the right binding at `node`. */
+    function calleeResolves(node: Node): boolean {
+      const scope = sourceCode.getScope(node);
+      if (!existingCallee) return findVariable(scope, TRANSFORM_TAG) === null;
+      const local = bindings.named ?? bindings.namespace;
+      if (local === null) return false;
+      const variable = findVariable(scope, local);
+      return (
+        variable?.defs.some((def) => def.type === 'ImportBinding') ?? false
+      );
+    }
 
     function replacementFor(tag: string, uppercase: boolean): string {
       const call = `${existingCallee ?? TRANSFORM_TAG}('${tag.toLowerCase()}')`;
@@ -477,7 +527,7 @@ export const requireTransformTag: Rule.RuleModule = {
       messageId: string,
       data: Record<string, string>,
     ) {
-      const canFix = PLAIN_TAG.test(tag);
+      const canFix = PLAIN_TAG.test(tag) && calleeResolves(node);
       const replacement = replacementFor(tag, uppercase);
       context.report({
         node,
@@ -579,7 +629,10 @@ export const requireTransformTag: Rule.RuleModule = {
         checkSelectorArgument(first, method, true);
         return;
       }
-      if (SELECTOR_METHODS.has(method) || isUncoveredGlobalCall(callee, method))
+      if (
+        SELECTOR_METHODS.has(method) ||
+        isUncoveredGlobalCall(callee, method, isKnownTag(first))
+      )
         checkSelectorArgument(first, method, false);
     }
 

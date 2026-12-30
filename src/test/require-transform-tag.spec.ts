@@ -72,6 +72,11 @@ document.createElement('my-d'); customElements.get('my-e'); customElements.whenD
 map.get('my-g'); registry.get('my-h');`,
     },
     {
+      name: 'define/whenDefined on receivers that do not look like a registry',
+      options: [prefix],
+      code: `routes.define('my-a', A); events.whenDefined('my-b'); this.store.define('my-c');`,
+    },
+    {
       name: 'calls to an aliased transformTag are skipped',
       options: [{ ...prefix, helpers: ['tt'] }],
       code: `import { transformTag as tt } from '@stencil/core';
@@ -113,12 +118,16 @@ transformTag('my-a').toUpperCase() != el?.nodeName;`,
       errors: [{ messageId: 'comparison' }],
     },
     {
-      name: 'missing import goes before the first import; every fix carries it (one pass applies the first)',
+      name: 'missing import goes after the last import; every fix carries it (one pass applies the first)',
       options: [prefix],
       code: `import { Foo } from './foo';
+// eslint-disable-next-line no-restricted-imports
+import { Bar } from './bar';
 el?.localName !== 'MY-A' && el.matches('my-b') && el.webkitMatchesSelector(\`my-c\`);`,
-      output: `import { transformTag } from '@stencil/core';
-import { Foo } from './foo';
+      output: `import { Foo } from './foo';
+// eslint-disable-next-line no-restricted-imports
+import { Bar } from './bar';
+import { transformTag } from '@stencil/core';
 el?.localName !== transformTag('my-a') && el.matches('my-b') && el.webkitMatchesSelector(\`my-c\`);`,
       errors: 3,
     },
@@ -162,14 +171,62 @@ el.matches(transformTag('my-a'));`,
     {
       name: 'import goes before a leading disable comment, not between it and its line',
       options: [prefix],
-      code: `/* License */
+      code: `/*! License */
 // eslint-disable-next-line no-console
 console.log(el.matches('my-a'));`,
-      output: `/* License */
+      output: `/*! License */
 import { transformTag } from '@stencil/core';
 // eslint-disable-next-line no-console
 console.log(el.matches(transformTag('my-a')));`,
       errors: 1,
+    },
+    {
+      name: 'a JSDoc directly attached to the first statement stays attached',
+      options: [prefix],
+      code: `/** Does things. */
+export const f = () => el.matches('my-a');`,
+      output: `import { transformTag } from '@stencil/core';
+
+/** Does things. */
+export const f = () => el.matches(transformTag('my-a'));`,
+      errors: 1,
+    },
+    {
+      name: 'a block comment followed by a blank line is a header',
+      options: [prefix],
+      code: `/* File header */
+
+export const f = () => el.matches('my-a');`,
+      output: `/* File header */
+import { transformTag } from '@stencil/core';
+
+export const f = () => el.matches(transformTag('my-a'));`,
+      errors: 1,
+    },
+    {
+      name: 'shadowed transformTag bindings are reported without a fix',
+      options: [prefix],
+      code: `import { transformTag as tt } from '@stencil/core';
+import * as S from '@stencil/core';
+function f(tt: unknown) { return el.matches('my-a'); }`,
+      output: null,
+      errors: [{ messageId: 'selector' }],
+    },
+    {
+      name: 'shadowed namespace binding is reported without a fix',
+      options: [prefix],
+      code: `import * as S from '@stencil/core';
+function f(S: unknown) { return el.matches('my-a'); }`,
+      output: null,
+      errors: [{ messageId: 'selector' }],
+    },
+    {
+      name: 'a local transformTag blocks adding the import',
+      options: [prefix],
+      code: `const transformTag = (t: string) => t;
+el.matches('my-a');`,
+      output: null,
+      errors: [{ messageId: 'selector' }],
     },
     {
       name: 'lowercase tagName/nodeName literal never matches and is reported without a fix',
@@ -193,9 +250,7 @@ el.tagName === S.transformTag('my-a').toUpperCase() || el.matches(S.transformTag
       code: `import { h } from '@stencil/core';
 function transformTag(tag: string) { return tag; }
 transformTag('my-a');`,
-      output: `import { h, transformTag } from '@stencil/core';
-function transformTag(tag: string) { return tag; }
-transformTag(transformTag('my-a'));`,
+      output: null,
       errors: [{ messageId: 'helper' }],
     },
     {
@@ -221,8 +276,8 @@ el.tagName === tt('my-a').toUpperCase();`,
       options: [prefix],
       code: `import type { EventEmitter } from '@stencil/core';
 el.tagName === 'MY-A';`,
-      output: `import { transformTag } from '@stencil/core';
-import type { EventEmitter } from '@stencil/core';
+      output: `import type { EventEmitter } from '@stencil/core';
+import { transformTag } from '@stencil/core';
 el.tagName === transformTag('my-a').toUpperCase();`,
       errors: 1,
     },
@@ -266,11 +321,13 @@ window.document.createElement(transformTag('my-c'));`,
       options: [prefix],
       code: `import { h, transformTag } from '@stencil/core';
 registry.define('my-a', A);
-this.registry?.whenDefined('my-b');`,
+this.registry?.whenDefined('my-b');
+shadowRoot.customElements.define('my-c', C);`,
       output: `import { h, transformTag } from '@stencil/core';
 registry.define(transformTag('my-a'), A);
-this.registry?.whenDefined(transformTag('my-b'));`,
-      errors: 2,
+this.registry?.whenDefined(transformTag('my-b'));
+shadowRoot.customElements.define(transformTag('my-c'), C);`,
+      errors: 3,
     },
     {
       name: 'mixed-case helper literal uses the lowercase form',
@@ -338,8 +395,22 @@ ruleTester.run('require-transform-tag (componentsDts)', requireTransformTag, {
       options: [{ ...tagList, prefix: 'my-' }],
       code: `el.tagName === 'MY-UNKNOWN';`,
     },
+    {
+      name: 'define on a non-registry receiver with a tag outside the list',
+      options: [tagList],
+      code: `routes.define('my-unknown', A);`,
+    },
   ],
   invalid: [
+    {
+      name: 'define on any receiver when the tag is in the list',
+      options: [tagList],
+      code: `import { transformTag } from '@stencil/core';
+routes.define('my-button', A);`,
+      output: `import { transformTag } from '@stencil/core';
+routes.define(transformTag('my-button'), A);`,
+      errors: [{ messageId: 'selector' }],
+    },
     {
       options: [tagList],
       code: `el.tagName === 'MY-BUTTON' || el.localName === 'my-card';`,

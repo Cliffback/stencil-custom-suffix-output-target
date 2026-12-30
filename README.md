@@ -389,12 +389,13 @@ The package ships an ESLint plugin, also loadable as an oxlint JS plugin, with o
 | `localName` comparisons | `el.localName === 'my-x'` | `el.localName === transformTag('my-x')` |
 | `matches` / `webkitMatchesSelector` | `el.matches('my-x')` | `el.matches(transformTag('my-x'))` |
 | `createElement` / `customElements.*` on anything other than the bare globals | `el.ownerDocument.createElement('my-x')` | `...createElement(transformTag('my-x'))` |
-| `define` / `whenDefined` on any receiver other than the bare `customElements` global (scoped registries) | `registry.define('my-x', X)` | `registry.define(transformTag('my-x'), X)` |
+| `define` / `whenDefined` on a receiver other than the bare `customElements` global whose name looks like a registry (`customElements` or contains `registry`, any case), or with a tag listed in `componentsDts` | `registry.define('my-x', X)` | `registry.define(transformTag('my-x'), X)` |
 | Functions listed in `helpers` (string or array arguments; the literal's case is kept) | `isInside(e, ['MY-X'])` | `isInside(e, [transformTag('my-x').toUpperCase()])` |
 | `querySelector` / `querySelectorAll` / `closest`, **only** for tag names built at runtime | ``el.closest(`my-${kind}`)`` | report only |
 
 - The fix adds `transformTag` to your `@stencil/core` import, or reuses an existing import: named, aliased (`tt('my-x')`) or namespace (`import * as S` → `S.transformTag('my-x')`, no import added).
-- A new import goes before the first import. In a file without imports it goes after the directive prologue (`'use strict'`) and after a leading block comment (license header), but before a leading `eslint-disable-next-line` line comment.
+- A new import goes after the last import, so `eslint-disable-next-line` comments above imports keep their target. In a file without imports it goes after the directive prologue (`'use strict'`) and after a leading license header (`/*!` or `@license`) or block comment followed by a blank line, but before a JSDoc attached to the first statement and before a leading `eslint-disable-next-line` line comment.
+- If the `transformTag` binding (or the name the new import would use) is shadowed where the tag is used, the problem is reported without a fix.
 - Selectors with more than a tag name (`'my-x > div'`) are reported without a fix.
 - Tag names built at runtime (template literals with expressions, `'my-' + kind`) in these positions are reported without a fix. Wrap the full tag name: ``transformTag(`my-${kind}`)``.
 - `get` on a custom registry (`registry.get('my-x')`) is not reported, to avoid false positives on `Map#get` and similar; only `customElements.get` reached through a property (`window.customElements.get`) is. Wrap those by hand.
