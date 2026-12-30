@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.2.0...v3.3.0) (2026-12-30)
+
+
+### Features
+
+* add require-transform-tag lint rule for ESLint and oxlint ([#79](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/79)) ([a42dde1](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/a42dde14347e3bf32586706698aaea298c35cd72))
+
 ## [3.2.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.1.0...v3.2.0) (2026-12-21)
 
 
