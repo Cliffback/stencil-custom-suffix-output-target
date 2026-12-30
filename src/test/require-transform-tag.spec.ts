@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as tsParser from '@typescript-eslint/parser';
-import { RuleTester } from 'eslint';
+import { Linter, RuleTester } from 'eslint';
 import plugin from '../eslint/index.ts';
-import { requireTransformTag } from '../eslint/require-transform-tag.ts';
+import {
+  readTagList,
+  requireTransformTag,
+} from '../eslint/require-transform-tag.ts';
 
 const workDir = fs.mkdtempSync(
   path.join(os.tmpdir(), 'require-transform-tag-'),
@@ -66,12 +69,24 @@ switch (el.id) { case 'my-a': break; }`,
       options: [prefix],
       code: `el.querySelector('my-a'); el.querySelectorAll('my-b > div'); el.closest('my-c');
 document.createElement('my-d'); customElements.get('my-e'); customElements.whenDefined('my-f');
-map.get('my-g');`,
+map.get('my-g'); registry.get('my-h');`,
+    },
+    {
+      name: 'calls to an aliased transformTag are skipped',
+      options: [{ ...prefix, helpers: ['tt'] }],
+      code: `import { transformTag as tt } from '@stencil/core';
+tt('my-a');`,
     },
     {
       name: 'templates outside tag positions (ids etc.)',
       options: [prefix],
       code: 'const id = `my-listbox-${n}`; el.id = "my-" + n; el.setAttribute("aria-controls", `my-x-${n}`);',
+    },
+    {
+      name: 'namespace import member calls are skipped',
+      options: [{ ...prefix, helpers: ['transformTag'] }],
+      code: `import * as S from '@stencil/core';
+S.transformTag('my-a');`,
     },
     {
       name: 'helpers are not checked unless configured',
@@ -92,29 +107,96 @@ el.tagName === transformTag('my-a').toUpperCase();`,
       name: 'reversed, optional chaining, nodeName',
       options: [prefix],
       code: `import { h } from '@stencil/core';
-'my-a' != el?.nodeName;`,
+'MY-A' != el?.nodeName;`,
       output: `import { h, transformTag } from '@stencil/core';
 transformTag('my-a').toUpperCase() != el?.nodeName;`,
       errors: [{ messageId: 'comparison' }],
     },
     {
-      name: 'missing import is added once, before the first import',
+      name: 'missing import goes before the first import; every fix carries it (one pass applies the first)',
       options: [prefix],
       code: `import { Foo } from './foo';
 el?.localName !== 'MY-A' && el.matches('my-b') && el.webkitMatchesSelector(\`my-c\`);`,
       output: `import { transformTag } from '@stencil/core';
 import { Foo } from './foo';
-el?.localName !== transformTag('my-a') && el.matches(transformTag('my-b')) && el.webkitMatchesSelector(transformTag('my-c'));`,
+el?.localName !== transformTag('my-a') && el.matches('my-b') && el.webkitMatchesSelector(\`my-c\`);`,
       errors: 3,
     },
     {
       name: 'no imports at all',
       options: [prefix],
-      code: `el.tagName == 'my-a';`,
+      code: `el.tagName == 'MY-A';`,
       output: `import { transformTag } from '@stencil/core';
 
 el.tagName == transformTag('my-a').toUpperCase();`,
       errors: 1,
+    },
+    {
+      name: 'import goes after the directive prologue',
+      options: [prefix],
+      code: `'use strict';
+'use client';
+el.matches('my-a');`,
+      output: `'use strict';
+'use client';
+import { transformTag } from '@stencil/core';
+el.matches(transformTag('my-a'));`,
+      errors: 1,
+    },
+    {
+      name: 'import goes after a leading license comment',
+      options: [prefix],
+      code: `/**
+ * @license MIT
+ */
+
+el.matches('my-a');`,
+      output: `/**
+ * @license MIT
+ */
+import { transformTag } from '@stencil/core';
+
+el.matches(transformTag('my-a'));`,
+      errors: 1,
+    },
+    {
+      name: 'import goes before a leading disable comment, not between it and its line',
+      options: [prefix],
+      code: `/* License */
+// eslint-disable-next-line no-console
+console.log(el.matches('my-a'));`,
+      output: `/* License */
+import { transformTag } from '@stencil/core';
+// eslint-disable-next-line no-console
+console.log(el.matches(transformTag('my-a')));`,
+      errors: 1,
+    },
+    {
+      name: 'lowercase tagName/nodeName literal never matches and is reported without a fix',
+      options: [prefix],
+      code: `el.tagName === 'my-a'; el.nodeName !== 'My-B'; switch (el.tagName) { case 'my-c': break; }`,
+      output: null,
+      errors: Array.from({ length: 3 }, () => ({ messageId: 'neverMatches' })),
+    },
+    {
+      name: 'namespace import is used and no import is added',
+      options: [prefix],
+      code: `import * as S from '@stencil/core';
+el.tagName === 'MY-A' || el.matches('my-b');`,
+      output: `import * as S from '@stencil/core';
+el.tagName === S.transformTag('my-a').toUpperCase() || el.matches(S.transformTag('my-b'));`,
+      errors: 2,
+    },
+    {
+      name: 'a local function named transformTag is not skipped',
+      options: [{ ...prefix, helpers: ['transformTag'] }],
+      code: `import { h } from '@stencil/core';
+function transformTag(tag: string) { return tag; }
+transformTag('my-a');`,
+      output: `import { h, transformTag } from '@stencil/core';
+function transformTag(tag: string) { return tag; }
+transformTag(transformTag('my-a'));`,
+      errors: [{ messageId: 'helper' }],
     },
     {
       name: 'existing import is reused',
@@ -158,7 +240,7 @@ switch (el?.tagName) { case transformTag('my-a').toUpperCase(): break; case 'INP
       options: [
         { ...prefix, helpers: ['fetchElementFromComposedPath', 'isInside'] },
       ],
-      code: `import { h } from '@stencil/core';
+      code: `import { h, transformTag } from '@stencil/core';
 fetchElementFromComposedPath(e, ['MY-A']);
 this.isInside(e, 'my-c');`,
       output: `import { h, transformTag } from '@stencil/core';
@@ -169,13 +251,35 @@ this.isInside(e, transformTag('my-c'));`,
     {
       name: 'uncovered receivers',
       options: [prefix],
-      code: `import { h } from '@stencil/core';
+      code: `import { h, transformTag } from '@stencil/core';
 el.ownerDocument.createElement('my-a');
-window.customElements.get('my-b');`,
+window.customElements.get('my-b');
+window.document.createElement('my-c');`,
       output: `import { h, transformTag } from '@stencil/core';
 el.ownerDocument.createElement(transformTag('my-a'));
-window.customElements.get(transformTag('my-b'));`,
+window.customElements.get(transformTag('my-b'));
+window.document.createElement(transformTag('my-c'));`,
+      errors: 3,
+    },
+    {
+      name: 'define/whenDefined on custom registries',
+      options: [prefix],
+      code: `import { h, transformTag } from '@stencil/core';
+registry.define('my-a', A);
+this.registry?.whenDefined('my-b');`,
+      output: `import { h, transformTag } from '@stencil/core';
+registry.define(transformTag('my-a'), A);
+this.registry?.whenDefined(transformTag('my-b'));`,
       errors: 2,
+    },
+    {
+      name: 'mixed-case helper literal uses the lowercase form',
+      options: [{ ...prefix, helpers: ['isInside'] }],
+      code: `import { h, transformTag } from '@stencil/core';
+isInside(e, 'My-A', ['My-B']);`,
+      output: `import { h, transformTag } from '@stencil/core';
+isInside(e, transformTag('my-a'), [transformTag('my-b')]);`,
+      errors: [{ messageId: 'helper' }, { messageId: 'helper' }],
     },
     {
       name: 'complex selector is reported without fix',
@@ -215,7 +319,7 @@ ruleTester.run(
         code: `el.localName === 'my-a' || el.localName === 'other-b';`,
         output: `import { transformTag } from '@stencil/core';
 
-el.localName === transformTag('my-a') || el.localName === transformTag('other-b');`,
+el.localName === transformTag('my-a') || el.localName === 'other-b';`,
         errors: 2,
       },
     ],
@@ -241,7 +345,7 @@ ruleTester.run('require-transform-tag (componentsDts)', requireTransformTag, {
       code: `el.tagName === 'MY-BUTTON' || el.localName === 'my-card';`,
       output: `import { transformTag } from '@stencil/core';
 
-el.tagName === transformTag('my-button').toUpperCase() || el.localName === transformTag('my-card');`,
+el.tagName === transformTag('my-button').toUpperCase() || el.localName === 'my-card';`,
       errors: 2,
     },
     {
@@ -281,4 +385,71 @@ el.localName === transformTag('my-anything');`,
       errors: [{ messageId: 'config' }],
     },
   ],
+});
+
+describe('readTagList cache', () => {
+  it('re-parses when the file mtime changes', () => {
+    const file = path.join(workDir, 'changing.d.ts');
+    fs.writeFileSync(file, 'interface HTMLElementTagNameMap { "my-one": X; }');
+    fs.utimesSync(file, 1000, 1000);
+    expect([...(readTagList(file) ?? [])]).toEqual(['my-one']);
+    fs.writeFileSync(file, 'interface HTMLElementTagNameMap { "my-two": X; }');
+    fs.utimesSync(file, 2000, 2000);
+    expect([...(readTagList(file) ?? [])]).toEqual(['my-two']);
+    fs.rmSync(file);
+    expect(readTagList(file)).toBeNull();
+  });
+});
+
+describe('componentsDts parsing', () => {
+  it('handles braces inside the interface body', () => {
+    const file = path.join(workDir, 'braces.d.ts');
+    fs.writeFileSync(
+      file,
+      `interface HTMLElementTagNameMap {
+    "my-one": { nested: { deep: "}" } };
+    // a } in a comment
+    'my-two': HTMLMyTwoElement;
+}
+interface Other { "my-other": X; }`,
+    );
+    expect([...(readTagList(file) ?? [])].sort()).toEqual(['my-one', 'my-two']);
+  });
+});
+
+describe('multipass autofix', () => {
+  const linter = new Linter({ configType: 'flat' });
+  const config: Linter.Config = {
+    files: ['**/*.ts'],
+    languageOptions: { parser: tsParser, sourceType: 'module' },
+    plugins: { suffix: plugin },
+    rules: { 'suffix/require-transform-tag': ['error', prefix] },
+  };
+
+  it('applies every fix and adds the import once', () => {
+    const { output, messages } = linter.verifyAndFix(
+      `el.matches('my-a'); el.localName === 'my-b'; el.tagName === 'MY-C';`,
+      config,
+      { filename: 'a.ts' },
+    );
+    expect(messages).toEqual([]);
+    expect(output).toBe(`import { transformTag } from '@stencil/core';
+
+el.matches(transformTag('my-a')); el.localName === transformTag('my-b'); el.tagName === transformTag('my-c').toUpperCase();`);
+  });
+
+  it('still adds the import when the first report is suppressed', () => {
+    const { output } = linter.verifyAndFix(
+      `// eslint-disable-next-line suffix/require-transform-tag
+el.matches('my-a');
+el.matches('my-b'); el.matches('my-c');`,
+      config,
+      { filename: 'a.ts' },
+    );
+    expect(output).toBe(`import { transformTag } from '@stencil/core';
+
+// eslint-disable-next-line suffix/require-transform-tag
+el.matches('my-a');
+el.matches(transformTag('my-b')); el.matches(transformTag('my-c'));`);
+  });
 });

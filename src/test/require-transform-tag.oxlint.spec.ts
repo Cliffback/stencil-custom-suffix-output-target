@@ -29,17 +29,26 @@ const canStripTypes =
         },
       }),
     );
-    fs.writeFileSync(
-      path.join(dir, 'a.ts'),
-      `import { h } from '@stencil/core';
-export const a = (el: Element) => el.tagName === 'MY-A' && el.matches('my-b') && el.matches(\`my-\${h}\`);
-`,
-    );
   });
 
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it('reports and fixes in a single pass', () => {
+  function write(file: string, source: string) {
+    fs.writeFileSync(path.join(dir, file), source);
+  }
+
+  function fix(file: string): string {
+    spawnSync(oxlint, ['--fix', file], { cwd: dir, encoding: 'utf8' });
+    return fs.readFileSync(path.join(dir, file), 'utf8');
+  }
+
+  it('reports, and each single-pass fix run applies one import-adding fix', () => {
+    write(
+      'a.ts',
+      `import { h } from '@stencil/core';
+export const a = (el: Element) => el.tagName === 'MY-A' && el.matches('my-b') && el.matches(\`my-\${h}\`);
+`,
+    );
     const report = spawnSync(oxlint, ['-f', 'json', 'a.ts'], {
       cwd: dir,
       encoding: 'utf8',
@@ -53,10 +62,49 @@ export const a = (el: Element) => el.tagName === 'MY-A' && el.matches('my-b') &&
       ),
     );
 
-    spawnSync(oxlint, ['--fix', 'a.ts'], { cwd: dir, encoding: 'utf8' });
-    expect(fs.readFileSync(path.join(dir, 'a.ts'), 'utf8')).toBe(
+    // Every fix carries the import, so overlapping fixes are dropped and the first one applies with its import.
+    expect(fix('a.ts')).toBe(
+      `import { h, transformTag } from '@stencil/core';
+export const a = (el: Element) => el.tagName === transformTag('my-a').toUpperCase() && el.matches('my-b') && el.matches(\`my-\${h}\`);
+`,
+    );
+    expect(fix('a.ts')).toBe(
       `import { h, transformTag } from '@stencil/core';
 export const a = (el: Element) => el.tagName === transformTag('my-a').toUpperCase() && el.matches(transformTag('my-b')) && el.matches(\`my-\${h}\`);
+`,
+    );
+  });
+
+  it('applies all fixes at once when the import exists', () => {
+    write(
+      'b.ts',
+      `import { transformTag } from '@stencil/core';
+el.matches('my-a'); el.localName === 'my-b';
+`,
+    );
+    expect(fix('b.ts')).toBe(
+      `import { transformTag } from '@stencil/core';
+el.matches(transformTag('my-a')); el.localName === transformTag('my-b');
+`,
+    );
+  });
+
+  it('adds the import with the first unsuppressed fix', () => {
+    write(
+      'c.ts',
+      `// eslint-disable-next-line stencil-custom-suffix-output-target/require-transform-tag
+el.matches('my-a');
+el.matches('my-b');
+el.matches('my-c');
+`,
+    );
+    expect(fix('c.ts')).toBe(
+      `import { transformTag } from '@stencil/core';
+
+// eslint-disable-next-line stencil-custom-suffix-output-target/require-transform-tag
+el.matches('my-a');
+el.matches(transformTag('my-b'));
+el.matches('my-c');
 `,
     );
   });

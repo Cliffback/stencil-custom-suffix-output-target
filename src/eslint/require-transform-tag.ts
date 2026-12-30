@@ -6,7 +6,8 @@
  * plain string-literal selectors in `querySelector|querySelectorAll|closest(...)`. Every other hand-written tag name
  * must go through `transformTag()` from `@stencil/core`:
  *
- *   el.tagName === 'MY-X'                -> el.tagName === transformTag('my-x').toUpperCase()   (also nodeName)
+ *   el.tagName === 'MY-X'                -> el.tagName === transformTag('my-x').toUpperCase()   (also nodeName;
+ *                                           a lowercase literal never matches and is reported without a fix)
  *   el.localName === 'my-x'              -> el.localName === transformTag('my-x')
  *   switch (el.tagName) { case 'MY-X' }  -> case transformTag('my-x').toUpperCase()
  *   el.matches('my-x')                   -> el.matches(transformTag('my-x'))
@@ -16,10 +17,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Rule } from 'eslint';
+import type { Rule, Scope, SourceCode } from 'eslint';
 import type {
   CallExpression,
+  Comment,
   Expression,
+  Identifier,
   ImportDeclaration,
   MemberExpression,
   Node,
@@ -59,28 +62,80 @@ const GLOBAL_ONLY_METHODS = new Map([
   ['whenDefined', 'customElements'],
 ]);
 const STENCIL_CORE = '@stencil/core';
+const DISABLE_NEXT_LINE = /^\s*(?:eslint|oxlint)-disable-next-line\b/;
 const TRANSFORM_TAG = 'transformTag';
 
-const tagListCache = new Map<string, Set<string> | null>();
+const tagListCache = new Map<string, { mtimeMs: number; tags: Set<string> }>();
 
-/** Reads the quoted keys of `interface HTMLElementTagNameMap` blocks. Returns null when the file is missing. */
-export function readTagList(file: string): Set<string> | null {
-  const cached = tagListCache.get(file);
-  if (cached !== undefined) return cached;
-  let tags: Set<string> | null = null;
-  if (fs.existsSync(file)) {
-    tags = new Set();
-    const source = fs.readFileSync(file, 'utf8');
-    const blocks = source.matchAll(
-      /interface\s+HTMLElementTagNameMap\s*\{([^}]*)\}/g,
-    );
-    for (const [, body] of blocks) {
-      for (const [, , tag] of body.matchAll(/(["'])([^"']+)\1\s*:/g)) {
-        tags.add(tag.toLowerCase());
-      }
-    }
+const TAG_MAP_START =
+  /interface\s+HTMLElementTagNameMap\s*(?:extends[^{]*)?\{/g;
+const QUOTED_KEY = /^(["'])([^"']+)\1\s*:/;
+
+/** End index of a quoted string starting at `start`, or of a comment; `start` itself when it starts neither. */
+function skipTrivia(source: string, start: number): number {
+  const char = source[start];
+  if (char === '"' || char === "'" || char === '`') {
+    let i = start + 1;
+    while (i < source.length && source[i] !== char)
+      i += source[i] === '\\' ? 2 : 1;
+    return i + 1;
   }
-  tagListCache.set(file, tags);
+  if (source.startsWith('//', start)) {
+    const end = source.indexOf('\n', start);
+    return end === -1 ? source.length : end;
+  }
+  if (source.startsWith('/*', start)) {
+    const end = source.indexOf('*/', start + 2);
+    return end === -1 ? source.length : end + 2;
+  }
+  return start;
+}
+
+/** Collects the quoted top-level keys of the interface body that starts after the `{` at `open`. */
+function collectKeys(source: string, open: number, tags: Set<string>): void {
+  let depth = 1;
+  let i = open + 1;
+  while (i < source.length && depth > 0) {
+    const char = source[i];
+    if (depth === 1 && (char === '"' || char === "'")) {
+      const key = source.slice(i).match(QUOTED_KEY);
+      if (key) tags.add(key[2].toLowerCase());
+    }
+    const skipped = skipTrivia(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    if (char === '{') depth++;
+    if (char === '}') depth--;
+    i++;
+  }
+}
+
+function parseTagList(source: string): Set<string> {
+  const tags = new Set<string>();
+  for (const match of source.matchAll(TAG_MAP_START))
+    collectKeys(source, match.index + match[0].length - 1, tags);
+  return tags;
+}
+
+/**
+ * Reads the quoted keys of `interface HTMLElementTagNameMap` blocks. Returns null when the file is missing.
+ * Cached per absolute path and re-parsed when the file's mtime changes (long-running lint servers).
+ */
+export function readTagList(file: string): Set<string> | null {
+  const key = path.resolve(file);
+  let mtimeMs: number;
+  try {
+    mtimeMs = fs.statSync(key).mtimeMs;
+  } catch {
+    tagListCache.delete(key);
+    return null;
+  }
+  const cached = tagListCache.get(key);
+  if (cached && cached.mtimeMs === mtimeMs) return cached.tags;
+  const tags = parseTagList(fs.readFileSync(key, 'utf8'));
+  tagListCache.set(key, { mtimeMs, tags });
   return tags;
 }
 
@@ -169,6 +224,9 @@ function calleeName(callee: Node): string | null {
   return null;
 }
 
+/** Registry methods flagged on any receiver other than the bare `customElements` global. `get` is excluded: `Map#get` is too common. */
+const REGISTRY_WRITE_METHODS = new Set(['define', 'whenDefined']);
+
 function isUncoveredGlobalCall(
   callee: MemberExpression,
   method: string,
@@ -176,6 +234,8 @@ function isUncoveredGlobalCall(
   const owner = GLOBAL_ONLY_METHODS.get(method);
   if (!owner) return false;
   const object = unwrapChain(callee.object);
+  if (REGISTRY_WRITE_METHODS.has(method))
+    return object.type !== 'Identifier' || object.name !== owner;
   if (object.type === 'Identifier')
     return object.name !== owner && owner === 'document';
   if (owner === 'document') return true;
@@ -194,43 +254,121 @@ function isValueStencilImport(statement: Node): statement is ImportDeclaration {
   );
 }
 
-/** Local name of an existing value import of `transformTag` from `@stencil/core`. */
-function importedTransformTag(program: Program): string | null {
+/** Local names under which `transformTag` from `@stencil/core` is in scope. */
+interface StencilBindings {
+  /** `import { transformTag } / { transformTag as tt }` */
+  named: string | null;
+  /** `import * as S` */
+  namespace: string | null;
+}
+
+function importedName(specifier: ImportDeclaration['specifiers'][number]) {
+  if (specifier.type !== 'ImportSpecifier') return null;
+  return specifier.imported.type === 'Identifier'
+    ? specifier.imported.name
+    : specifier.imported.value;
+}
+
+function stencilBindings(program: Program): StencilBindings {
+  const bindings: StencilBindings = { named: null, namespace: null };
   for (const statement of program.body) {
     if (!isValueStencilImport(statement)) continue;
     for (const specifier of statement.specifiers) {
-      if (specifier.type !== 'ImportSpecifier' || isTypeOnly(specifier))
-        continue;
-      const imported =
-        specifier.imported.type === 'Identifier'
-          ? specifier.imported.name
-          : specifier.imported.value;
-      if (imported === TRANSFORM_TAG) return specifier.local.name;
+      if (isTypeOnly(specifier)) continue;
+      if (specifier.type === 'ImportNamespaceSpecifier')
+        bindings.namespace ??= specifier.local.name;
+      if (importedName(specifier) === TRANSFORM_TAG)
+        bindings.named ??= specifier.local.name;
     }
   }
+  return bindings;
+}
+
+function transformTagCallee(bindings: StencilBindings): string | null {
+  if (bindings.named) return bindings.named;
+  if (bindings.namespace) return `${bindings.namespace}.${TRANSFORM_TAG}`;
   return null;
 }
 
-function addImportFix(program: Program, fixer: Rule.RuleFixer): Rule.Fix {
+function isDirective(statement: Node): boolean {
+  return (
+    statement.type === 'ExpressionStatement' &&
+    'directive' in statement &&
+    typeof statement.directive === 'string'
+  );
+}
+
+/** A file-top block comment (license, file JSDoc); line comments may be directives for the next line. */
+function isHeaderComment(comment: Comment): boolean {
+  return comment.type === 'Block' && !DISABLE_NEXT_LINE.test(comment.value);
+}
+
+/** End of the leading block comments before the first statement, or undefined when there are none. */
+function headerCommentEnd(
+  program: Program,
+  sourceCode: SourceCode,
+): number | undefined {
+  const [first] = program.body;
+  if (!first) return undefined;
+  let end: number | undefined;
+  for (const comment of sourceCode.getCommentsBefore(first)) {
+    if (!isHeaderComment(comment)) break;
+    end = comment.range?.[1];
+  }
+  return end;
+}
+
+function newImportFix(
+  program: Program,
+  sourceCode: SourceCode,
+  fixer: Rule.RuleFixer,
+): Rule.Fix {
+  const statement = `import { ${TRANSFORM_TAG} } from '${STENCIL_CORE}';`;
+  const firstImport = program.body.find((s) => s.type === 'ImportDeclaration');
+  if (firstImport) return fixer.insertTextBefore(firstImport, `${statement}\n`);
+  const firstNonDirective = program.body.findIndex((s) => !isDirective(s));
+  const prologueLength =
+    firstNonDirective === -1 ? program.body.length : firstNonDirective;
+  const lastDirective = program.body[prologueLength - 1];
+  if (lastDirective)
+    return fixer.insertTextAfter(lastDirective, `\n${statement}`);
+  const headerEnd = headerCommentEnd(program, sourceCode);
+  if (headerEnd !== undefined)
+    return fixer.insertTextAfterRange([headerEnd, headerEnd], `\n${statement}`);
+  return fixer.insertTextBeforeRange([0, 0], `${statement}\n\n`);
+}
+
+function addImportFix(
+  program: Program,
+  sourceCode: SourceCode,
+  fixer: Rule.RuleFixer,
+): Rule.Fix {
   const valueImport = program.body
     .filter(isValueStencilImport)
     .find((statement) =>
       statement.specifiers.some((s) => s.type === 'ImportSpecifier'),
     );
-  if (valueImport) {
-    const named = valueImport.specifiers.filter(
-      (s) => s.type === 'ImportSpecifier',
-    );
-    return fixer.insertTextAfter(named[named.length - 1], `, ${TRANSFORM_TAG}`);
-  }
-  const statement = `import { ${TRANSFORM_TAG} } from '${STENCIL_CORE}';`;
-  const firstImport = program.body.find((s) => s.type === 'ImportDeclaration');
-  if (firstImport) return fixer.insertTextBefore(firstImport, `${statement}\n`);
-  return fixer.insertTextBeforeRange([0, 0], `${statement}\n\n`);
+  if (!valueImport) return newImportFix(program, sourceCode, fixer);
+  const named = valueImport.specifiers.filter(
+    (s) => s.type === 'ImportSpecifier',
+  );
+  return fixer.insertTextAfter(named[named.length - 1], `, ${TRANSFORM_TAG}`);
 }
 
+function findVariable(
+  scope: Scope.Scope | null,
+  name: string,
+): Scope.Variable | null {
+  for (let current = scope; current; current = current.upper) {
+    const variable = current.set.get(name);
+    if (variable) return variable;
+  }
+  return null;
+}
+
+/** True only for an all-uppercase literal (`'MY-X'`); mixed case (`'My-X'`) is treated as lowercase. */
 function isUpperCase(value: string): boolean {
-  return value !== value.toLowerCase();
+  return value === value.toUpperCase() && value !== value.toLowerCase();
 }
 
 export const requireTransformTag: Rule.RuleModule = {
@@ -264,6 +402,8 @@ export const requireTransformTag: Rule.RuleModule = {
       },
     ],
     messages: {
+      neverMatches:
+        "{{property}} is uppercase for HTML elements, so comparing it with '{{tag}}' never matches. Compare with {{replacement}} instead.",
       comparison:
         "Compare {{property}} with {{replacement}}, not '{{tag}}'. Stencil does not add the tag suffix to hand-written comparisons.",
       selector:
@@ -319,14 +459,17 @@ export const requireTransformTag: Rule.RuleModule = {
       return dynamicPrefixes.find((prefix) => lead.startsWith(prefix)) ?? null;
     }
 
+    const sourceCode = context.sourceCode;
+    const bindings = stencilBindings(program);
+    const existingCallee = transformTagCallee(bindings);
+
     function replacementFor(tag: string, uppercase: boolean): string {
-      const call = `${importedTransformTag(program) ?? TRANSFORM_TAG}('${tag.toLowerCase()}')`;
+      const call = `${existingCallee ?? TRANSFORM_TAG}('${tag.toLowerCase()}')`;
       return uppercase ? `${call}.toUpperCase()` : call;
     }
 
-    // oxlint applies fixes in a single pass and drops overlapping ones, so only the first fix adds the import.
-    let importFixAttached = false;
-
+    // Every fix carries the import, so a suppressed or dropped first fix never leaves the others without it.
+    // ESLint merges each report's fixes and defers overlapping ones to its next pass; oxlint applies the first.
     function reportLiteral(
       node: Node,
       tag: string,
@@ -336,18 +479,15 @@ export const requireTransformTag: Rule.RuleModule = {
     ) {
       const canFix = PLAIN_TAG.test(tag);
       const replacement = replacementFor(tag, uppercase);
-      const needsImport =
-        canFix && !importFixAttached && !importedTransformTag(program);
-      if (needsImport) importFixAttached = true;
       context.report({
         node,
         messageId,
         data: { tag, replacement, ...data },
         fix: canFix
           ? (fixer) => {
-              const fixes = [fixer.replaceText(node, replacement)];
-              if (needsImport) fixes.unshift(addImportFix(program, fixer));
-              return fixes;
+              const fix = fixer.replaceText(node, replacement);
+              if (existingCallee) return fix;
+              return [addImportFix(program, sourceCode, fixer), fix];
             }
           : null,
       });
@@ -365,15 +505,17 @@ export const requireTransformTag: Rule.RuleModule = {
       if (reportDynamic(node, `a ${property} comparison`)) return;
       const tag = plainStringValue(node);
       if (tag === null || !isOurTag(tag)) return;
-      reportLiteral(
-        node,
-        tag,
-        UPPERCASE_PROPERTIES.has(property),
-        'comparison',
-        {
-          property,
-        },
-      );
+      const uppercase = UPPERCASE_PROPERTIES.has(property);
+      if (uppercase && !isUpperCase(tag)) {
+        const replacement = replacementFor(tag, true);
+        context.report({
+          node,
+          messageId: 'neverMatches',
+          data: { tag, property, replacement },
+        });
+        return;
+      }
+      reportLiteral(node, tag, uppercase, 'comparison', { property });
     }
 
     function checkHelperArgument(argument: ArgumentNode, method: string) {
@@ -398,6 +540,28 @@ export const requireTransformTag: Rule.RuleModule = {
       const tag = plainStringValue(argument);
       if (tag === null || !isOurTag(tag)) return;
       reportLiteral(argument, tag, false, 'selector', { method });
+    }
+
+    function isStencilImport(id: Identifier, local: string | null): boolean {
+      if (local === null || id.name !== local) return false;
+      const variable = findVariable(sourceCode.getScope(id), id.name);
+      return (
+        variable?.defs.some((def) => def.type === 'ImportBinding') ?? false
+      );
+    }
+
+    /** True for calls that resolve to the imported transformTag (named, aliased or namespace member). */
+    function isTransformTagCall(node: CallExpression): boolean {
+      const callee = unwrapChain(node.callee);
+      if (callee.type === 'Identifier')
+        return isStencilImport(callee, bindings.named);
+      if (callee.type !== 'MemberExpression') return false;
+      const object = unwrapChain(callee.object);
+      return (
+        propertyName(callee) === TRANSFORM_TAG &&
+        object.type === 'Identifier' &&
+        isStencilImport(object, bindings.namespace)
+      );
     }
 
     function checkCall(node: CallExpression) {
@@ -436,7 +600,7 @@ export const requireTransformTag: Rule.RuleModule = {
       },
 
       CallExpression(node) {
-        if (calleeName(node.callee) === TRANSFORM_TAG) return;
+        if (isTransformTagCall(node)) return;
         checkCall(node);
       },
     };
