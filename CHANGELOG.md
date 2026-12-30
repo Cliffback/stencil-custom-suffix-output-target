@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.3.1](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.3.0...v3.3.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* allow underscores in suffix values ([#81](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/81)) ([d590db2](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/d590db2ae1c0bdc223a1f080e781b5f17e13042c))
+
 ## [3.3.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.2.0...v3.3.0) (2026-12-30)
 
 
