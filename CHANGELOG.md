@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.4.0](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.3.1...v3.4.0) (2026-12-30)
+
+
+### Features
+
+* add checkTagLiterals option to fail the build on untransformed tag literals ([#83](https://github.com/Cliffback/stencil-custom-suffix-output-target/issues/83)) ([dd35769](https://github.com/Cliffback/stencil-custom-suffix-output-target/commit/dd357695217f9201f459e9e86a6f3a2af63f08ee))
+
 ## [3.3.1](https://github.com/Cliffback/stencil-custom-suffix-output-target/compare/v3.3.0...v3.3.1) (2026-12-30)
 
 
