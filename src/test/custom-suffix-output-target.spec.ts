@@ -128,7 +128,7 @@ describe('customSuffixOutputTarget - tag transformer module', () => {
       .map((d) => d.messageText)
       .filter((m) => m.includes('transformTag'));
     expect(warnings).toEqual([
-      `${setup.fullPath}: tag name literals 'MY-BUTTON', 'my-button' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-button') from @stencil/core, or isTag(el, 'my-button') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('my-button') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.`,
+      `${setup.fullPath}: tag name literals 'MY-BUTTON', 'my-button' are not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('my-button') from @stencil/core, or isTag(el, 'my-button') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('my-button') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: 'off'.`,
     ]);
   });
 
@@ -163,6 +163,20 @@ describe('customSuffixOutputTarget - tag transformer module', () => {
 
     expect(setup.build.diagnostics).toEqual([]);
   });
+
+  it.each([['warning'], [1], [null]])(
+    'throws a config error for checkTagLiterals: %p',
+    (value) => {
+      expect(() =>
+        customSuffixOutputTarget({
+          // @ts-expect-error invalid on purpose
+          checkTagLiterals: value,
+        }),
+      ).toThrow(
+        `Invalid checkTagLiterals option ${JSON.stringify(value)}. Expected 'warn', 'error' or 'off'.`,
+      );
+    },
+  );
 
   it('scans every .js file from readdir except custom-suffix.js and loader.js', async () => {
     const dir = setup.outputPath;

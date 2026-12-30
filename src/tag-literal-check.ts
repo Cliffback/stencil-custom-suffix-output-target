@@ -150,7 +150,7 @@ export function formatTagLiteralWarning(finding: TagLiteralFinding): string {
   const noun =
     finding.literals.length === 1 ? 'tag name literal' : 'tag name literals';
   const verb = finding.literals.length === 1 ? 'is' : 'are';
-  return `${finding.filePath}: ${noun} ${quoted} ${verb} not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('${example}') from @stencil/core, or isTag(el, '${example}') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('${example}') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: false.`;
+  return `${finding.filePath}: ${noun} ${quoted} ${verb} not passed through transformTag; comparisons will fail when a suffix is set. Use transformTag('${example}') from @stencil/core, or isTag(el, '${example}') from custom-suffix.js outside component source. If it is passed to your own helper, pass transformTag('${example}') at the call site instead; if the helper applies transformTag itself, turn the check off with checkTagLiterals: 'off'.`;
 }
 
 type TagLiteral = ts.StringLiteral | ts.NoSubstitutionTemplateLiteral;

@@ -3,5 +3,9 @@ import type { Config } from '@stencil/core';
 import { customSuffixOutputTarget } from '../index.ts';
 
 export const config: Config = {
-  outputTargets: [customSuffixOutputTarget()],
+  outputTargets: [
+    customSuffixOutputTarget(),
+    customSuffixOutputTarget({ checkTagLiterals: 'error' }),
+    customSuffixOutputTarget({ checkTagLiterals: 'off' }),
+  ],
 };

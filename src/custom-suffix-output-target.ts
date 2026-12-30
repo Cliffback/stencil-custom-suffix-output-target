@@ -23,11 +23,38 @@ import {
 
 export interface CustomSuffixOutputTargetOptions {
   /**
-   * Warn about tag name literals in the built output that do not go
-   * through `transformTag`, such as `el.tagName === 'MY-TAG'`.
-   * @default true
+   * Check the built output for tag name literals that do not go through
+   * `transformTag`, such as `el.tagName === 'MY-TAG'`.
+   * - `'warn'`: report build warnings.
+   * - `'error'`: report build errors, so `stencil build` fails (use in CI).
+   * - `'off'`: skip the check.
+   *
+   * `true` and `false` are deprecated aliases of `'warn'` and `'off'`.
+   * @default 'warn'
    */
-  checkTagLiterals?: boolean;
+  checkTagLiterals?: CheckTagLiteralsMode | boolean;
+}
+
+export type CheckTagLiteralsMode = 'warn' | 'error' | 'off';
+
+const CHECK_TAG_LITERALS_MODES: readonly CheckTagLiteralsMode[] = [
+  'warn',
+  'error',
+  'off',
+];
+
+function isCheckTagLiteralsMode(value: unknown): value is CheckTagLiteralsMode {
+  return CHECK_TAG_LITERALS_MODES.some((mode) => mode === value);
+}
+
+/** Normalizes `checkTagLiterals`; throws on an unknown value. */
+export function resolveCheckTagLiterals(value: unknown): CheckTagLiteralsMode {
+  if (value === undefined || value === true) return 'warn';
+  if (value === false) return 'off';
+  if (isCheckTagLiteralsMode(value)) return value;
+  throw new Error(
+    `[${HEADER}] Invalid checkTagLiterals option ${JSON.stringify(value)}. Expected 'warn', 'error' or 'off'.`,
+  );
 }
 
 const SET_TAG_TRANSFORMER = 'setTagTransformer';
@@ -77,79 +104,83 @@ function report(
 
 const createTarget = (
   options: CustomSuffixOutputTargetOptions = {},
-): CustomOutputTarget => ({
-  type: 'custom',
-  name: HEADER,
-  // Stencil v5 defaults custom targets to `skipInDev: true`. Without this
-  // module dev builds can't be suffixed at all. v4 ignores the flag.
-  skipInDev: false,
-  generator: async (config, compilerCtx, buildCtx) => {
-    if (config.extras?.tagNameTransform) {
-      warn(
-        buildCtx,
-        '`extras.tagNameTransform` is superseded by `additionalTagTransformers` and this output target since 3.0. Remove `extras.tagNameTransform`.',
-      );
-    }
+): CustomOutputTarget => {
+  const checkMode = resolveCheckTagLiterals(options.checkTagLiterals);
+  return {
+    type: 'custom',
+    name: HEADER,
+    // Stencil v5 defaults custom targets to `skipInDev: true`. Without this
+    // module dev builds can't be suffixed at all. v4 ignores the flag.
+    skipInDev: false,
+    generator: async (config, compilerCtx, buildCtx) => {
+      if (config.extras?.tagNameTransform) {
+        warn(
+          buildCtx,
+          '`extras.tagNameTransform` is superseded by `additionalTagTransformers` and this output target since 3.0. Remove `extras.tagNameTransform`.',
+        );
+      }
 
-    if (!isTagTransformEnabled(config)) {
-      warn(
-        buildCtx,
-        '`additionalTagTransformers` is not enabled, so tag names will not be suffixed. Set `compat.additionalTagTransformers` (Stencil v5) or `extras.additionalTagTransformers` (Stencil v4).',
-      );
-      return;
-    }
+      if (!isTagTransformEnabled(config)) {
+        warn(
+          buildCtx,
+          '`additionalTagTransformers` is not enabled, so tag names will not be suffixed. Set `compat.additionalTagTransformers` (Stencil v5) or `extras.additionalTagTransformers` (Stencil v4).',
+        );
+        return;
+      }
 
-    // Stencil v4 skips dist-custom-elements in `--dev` builds unless `--esm`
-    // is passed (`buildDist = !devMode || buildEs5`), so there is nothing to
-    // suffix. v5 has no `buildDist` and builds standalone output in dev.
-    if (config.buildDist === false) {
-      report(
-        buildCtx,
-        'info',
-        "dist-custom-elements isn't built (buildDist is false), so nothing was suffixed. For dev builds, run `stencil build --dev --esm` or set `buildDist: true`.",
-      );
-      return;
-    }
+      // Stencil v4 skips dist-custom-elements in `--dev` builds unless `--esm`
+      // is passed (`buildDist = !devMode || buildEs5`), so there is nothing to
+      // suffix. v5 has no `buildDist` and builds standalone output in dev.
+      if (config.buildDist === false) {
+        report(
+          buildCtx,
+          'info',
+          "dist-custom-elements isn't built (buildDist is false), so nothing was suffixed. For dev builds, run `stencil build --dev --esm` or set `buildDist: true`.",
+        );
+        return;
+      }
 
-    const { outputDirs, configPath, typesPath } = getSuffixPaths(config);
-    const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
+      const { outputDirs, configPath, typesPath } = getSuffixPaths(config);
+      const tagNames = buildCtx.components.map((cmp) => cmp.tagName);
 
-    const suffix = isPublishBuild(config)
-      ? ''
-      : await readExistingSuffix(compilerCtx.fs, buildCtx, outputDirs);
+      const suffix = isPublishBuild(config)
+        ? ''
+        : await readExistingSuffix(compilerCtx.fs, buildCtx, outputDirs);
 
-    let missingExport = false;
-    for (const outputDir of outputDirs) {
-      const result = await writeSuffixModule(
-        compilerCtx.fs,
-        buildCtx,
-        outputDir,
-        tagNames,
-        suffix,
-      );
-      if (result === 'missing-export') missingExport = true;
-      if (options.checkTagLiterals !== false) {
-        await checkTagLiterals(
+      let missingExport = false;
+      for (const outputDir of outputDirs) {
+        const result = await writeSuffixModule(
           compilerCtx.fs,
           buildCtx,
           outputDir,
           tagNames,
-          config.rootDir,
+          suffix,
         );
+        if (result === 'missing-export') missingExport = true;
+        if (checkMode !== 'off') {
+          await checkTagLiterals(
+            compilerCtx.fs,
+            buildCtx,
+            checkMode,
+            outputDir,
+            tagNames,
+            config.rootDir,
+          );
+        }
       }
-    }
-    // The build is broken without setTagTransformer, so do not write
-    // shared output that would suggest it succeeded.
-    if (missingExport) return;
+      // The build is broken without setTagTransformer, so do not write
+      // shared output that would suggest it succeeded.
+      if (missingExport) return;
 
-    await transformComponentTypes(compilerCtx.fs, typesPath, tagNames);
+      await transformComponentTypes(compilerCtx.fs, typesPath, tagNames);
 
-    // Kept for backwards compatibility within 3.x: the CLI finds packages by
-    // it, and consumers may read it. The modules no longer import it.
-    await compilerCtx.fs.writeFile(configPath, JSON.stringify(suffix));
-    buildCtx.debug('Generated custom suffix config file');
-  },
-});
+      // Kept for backwards compatibility within 3.x: the CLI finds packages by
+      // it, and consumers may read it. The modules no longer import it.
+      await compilerCtx.fs.writeFile(configPath, JSON.stringify(suffix));
+      buildCtx.debug('Generated custom suffix config file');
+    },
+  };
+};
 
 /**
  * A build that may be published: neither `--dev` nor `--watch`. Stencil uses
@@ -243,6 +274,7 @@ async function listFiles(
 async function checkTagLiterals(
   fs: CompilerFs,
   buildCtx: BuildCtxLike,
+  level: 'warn' | 'error',
   outputDir: string,
   tagNames: string[],
   rootDir: string | undefined,
@@ -261,7 +293,7 @@ async function checkTagLiterals(
     const filePath = rootDir
       ? path.relative(rootDir, finding.filePath)
       : finding.filePath;
-    warn(buildCtx, formatTagLiteralWarning({ ...finding, filePath }));
+    report(buildCtx, level, formatTagLiteralWarning({ ...finding, filePath }));
   }
 }
 
